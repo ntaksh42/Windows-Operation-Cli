@@ -2,17 +2,59 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
 
 static AUDIT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static INPUT_LOCK: Mutex<()> = Mutex::new(());
+/// Processes whose reaction to an action is still being read.
+static OBSERVED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static OBSERVED_LESS: Condvar = Condvar::new();
 
 /// Serialize complete MCP input operations, without locking their nested helpers.
 pub fn with_input_lock<T>(operation: impl FnOnce() -> T) -> T {
-    let _guard = INPUT_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard = INPUT_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     operation()
+}
+
+/// Keeps other calls from acting on some processes until it is dropped, so that
+/// what they change is not taken for the result of the action being read. It
+/// is taken under the input lock and outlives it: a call that waits for one
+/// application's answer does not hold up calls to the others.
+#[derive(Debug)]
+pub struct Observation(Vec<u32>);
+
+impl Observation {
+    pub fn begin(processes: Vec<u32>) -> Self {
+        OBSERVED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(&processes);
+        Self(processes)
+    }
+}
+
+impl Drop for Observation {
+    fn drop(&mut self) {
+        let mut observed = OBSERVED.lock().unwrap_or_else(PoisonError::into_inner);
+        for process in &self.0 {
+            if let Some(index) = observed.iter().position(|known| known == process) {
+                observed.swap_remove(index);
+            }
+        }
+        OBSERVED_LESS.notify_all();
+    }
+}
+
+/// Waits until `process` may be acted on, or with `None` every process, for
+/// input that can reach any of them.
+pub fn wait_for_observers(process: Option<u32>) {
+    let observed = OBSERVED.lock().unwrap_or_else(PoisonError::into_inner);
+    let _observed = OBSERVED_LESS
+        .wait_while(observed, |observed| match process {
+            Some(process) => observed.contains(&process),
+            None => !observed.is_empty(),
+        })
+        .unwrap_or_else(PoisonError::into_inner);
 }
 
 #[derive(Debug)]
@@ -93,6 +135,28 @@ mod tests {
                     })
                 });
             }
+        });
+    }
+
+    #[test]
+    fn an_observed_process_is_not_acted_on_and_others_are() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // No real process has these ids.
+        let (observed, other) = (u32::MAX, u32::MAX - 1);
+        let observation = Observation::begin(vec![observed]);
+        wait_for_observers(Some(other));
+        let ended = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for process in [Some(observed), None] {
+                let ended = &ended;
+                scope.spawn(move || {
+                    wait_for_observers(process);
+                    assert!(ended.load(Ordering::SeqCst));
+                });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            ended.store(true, Ordering::SeqCst);
+            drop(observation);
         });
     }
 

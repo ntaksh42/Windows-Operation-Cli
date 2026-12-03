@@ -5,6 +5,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use crate::window::ProcessIdentity;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SupportedAction {
     Invoke,
@@ -36,11 +38,13 @@ impl SupportedAction {
 }
 
 /// A single UI element discovered by Snapshot's accessibility-tree walk.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ElementNode {
     pub element_id: u64,
     pub parent_id: Option<u64>,
     pub owner_handle: isize,
+    /// The process that owned the window at capture time, when recorded.
+    pub owner_process: Option<ProcessIdentity>,
     pub runtime_id: Vec<i32>,
     pub automation_id: String,
     pub supported_actions: Vec<SupportedAction>,
@@ -53,6 +57,16 @@ pub struct ElementNode {
     /// Whether this element held keyboard focus at capture time (used by
     /// WaitFor's `focused_element` condition).
     pub has_focus: bool,
+    /// Whether no other element of its window, shown or not, had this type,
+    /// automation id and name when it was captured.
+    pub unique: bool,
+    /// Captured for its text. Never addressed by label or id.
+    pub informative: bool,
+    /// What the control is set to, as shown to the caller: `checked`,
+    /// `selected`, `expanded`, and their opposites.
+    pub states: Vec<&'static str>,
+    /// `ValuePattern.Value`, shortened; empty for a password field.
+    pub value: String,
 }
 
 /// Flat lists of interactive/scrollable elements from the most recent
@@ -68,6 +82,24 @@ pub struct DesktopState {
     pub informative_nodes: Vec<ElementNode>,
     /// `(owner window, value)` for fields holding a value, for the same report.
     pub value_text: Vec<(isize, String)>,
+    /// Whether browser windows were read for their page only.
+    pub use_dom: bool,
+}
+
+impl ElementNode {
+    /// Whether the element's window is still the one captured, and not another
+    /// process's that was given its handle.
+    pub fn owner_is_same(&self) -> bool {
+        self.owner_process
+            .is_none_or(|process| process.owns(self.owner_handle))
+    }
+}
+
+impl DesktopState {
+    /// Every element addressable by id, in label order.
+    pub fn nodes(&self) -> impl Iterator<Item = &ElementNode> {
+        self.interactive_nodes.iter().chain(&self.scrollable_nodes)
+    }
 }
 
 static STATE: OnceLock<Mutex<Option<DesktopState>>> = OnceLock::new();
@@ -105,6 +137,14 @@ pub fn current_state() -> Option<DesktopState> {
     state_lock().lock().unwrap().clone()
 }
 
+pub(crate) fn last_used_dom() -> bool {
+    state_lock()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|state| state.use_dom)
+}
+
 const EMPTY_STATE_ERROR: &str = "Desktop state is empty. Please call Snapshot first.";
 
 pub fn resolve_element(id: u64) -> Result<ElementNode, String> {
@@ -116,9 +156,7 @@ pub fn resolve_element(id: u64) -> Result<ElementNode, String> {
         return Err(format!("Element id {id} is stale"));
     }
     state
-        .interactive_nodes
-        .iter()
-        .chain(&state.scrollable_nodes)
+        .nodes()
         .find(|node| node.element_id == id)
         .cloned()
         .ok_or_else(|| format!("Element id {id} was not found"))
@@ -203,7 +241,7 @@ mod tests {
             control_type: "Button".into(),
             center: (x, y),
             bounding_box: (x, y, x, y),
-            has_focus: false,
+            ..Default::default()
         }
     }
 

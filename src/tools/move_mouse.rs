@@ -25,7 +25,7 @@ impl Drop for LeftButtonGuard {
 pub struct MoveParams {
     /// Target coordinates `[x, y]`. Provide either `loc` or `label`.
     pub loc: Option<ListOrString<i32>>,
-    /// UI element label/id from the most recent Snapshot. Provide either
+    /// UI element id from the most recent Snapshot. Provide either
     /// `loc` or `label`.
     pub label: Option<i64>,
     /// Perform a drag-and-drop instead of a simple move. Defaults to false.

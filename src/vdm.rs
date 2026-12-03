@@ -59,7 +59,7 @@ pub fn desktops() -> Vec<VirtualDesktop> {
 
     let desktops_key = key.open("Desktops").ok();
     let mut result = Vec::new();
-    for (index, bytes) in ids.chunks_exact(16).enumerate() {
+    for (index, bytes) in ids.as_chunks::<16>().0.iter().enumerate() {
         let Some(id) = guid_from_registry_bytes(bytes) else {
             continue;
         };

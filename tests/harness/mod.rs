@@ -16,6 +16,8 @@
 
 #![allow(dead_code)] // each test binary uses a different part of the harness
 
+pub mod mcp;
+
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -29,14 +31,15 @@ use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, BM_GETCHECK, BM_SETCHECK, BringWindowToTop, CW_USEDEFAULT,
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-    GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, HMENU, HWND_TOP, LB_ADDSTRING, LB_GETCURSEL, MSG, MoveWindow,
-    PostMessageW, PostQuitMessage, RegisterClassW, SW_MINIMIZE, SW_SHOW, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage,
-    WINDOW_EX_STYLE, WM_COMMAND, WM_DESTROY, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_USER, WNDCLASSW,
-    WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_OVERLAPPEDWINDOW, WS_POPUP,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WindowFromPoint,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GA_ROOT, GetAncestor,
+    GetClientRect, GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, HMENU, HWND_BOTTOM, HWND_TOP, LB_ADDSTRING,
+    LB_GETCURSEL, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW, SW_MINIMIZE,
+    SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE,
+    WM_COMMAND, WM_DESTROY, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_USER, WNDCLASSW, WS_BORDER,
+    WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE, WindowFromPoint,
 };
 use windows::core::{PCWSTR, w};
 
@@ -309,6 +312,10 @@ pub mod layout {
     pub const EDIT2: (i32, i32, i32, i32) = (200, 110, 200, 26);
 }
 
+/// How often, and by how much, a window moves away from one that lies over it.
+const MOVES_TO_CLEAR_GROUND: usize = 4;
+const MOVE_TO_CLEAR_GROUND: i32 = 50;
+
 impl TestApp {
     /// Creates the window on a dedicated thread and waits until it is visible
     /// and in the foreground.
@@ -316,6 +323,51 @@ impl TestApp {
     /// Returns `None` when there is no interactive desktop to put a window on
     /// (a headless CI session), so callers can skip rather than fail.
     pub fn launch(title: &str) -> Option<Self> {
+        let mut app = Self::create(title, true)?;
+        // Activation is asynchronous: the window manager raises the window
+        // after the creating thread has already reported its origin. Input
+        // sent before it is actually in front lands on whatever still covers
+        // it.
+        for _ in 0..MOVES_TO_CLEAR_GROUND {
+            if app.wait_until_on_top(Duration::from_secs(1)).is_some() && app.controls_uncovered() {
+                return Some(app);
+            }
+            app.move_by(MOVE_TO_CLEAR_GROUND, MOVE_TO_CLEAR_GROUND);
+            app.client_origin.x += MOVE_TO_CLEAR_GROUND;
+            app.client_origin.y += MOVE_TO_CLEAR_GROUND;
+        }
+        app.wait_until_on_top(Duration::from_secs(3))?;
+        Some(app)
+    }
+
+    /// Whether clicks at the controls' centers reach this window. A resident
+    /// program's floating button stays above it and can lie over one of them.
+    fn controls_uncovered(&self) -> bool {
+        [
+            layout::BUTTON,
+            layout::EDIT,
+            layout::EDIT2,
+            layout::CHECKBOX,
+            layout::LISTBOX,
+        ]
+        .into_iter()
+        .all(|control| {
+            let (x, y) = self.center_of(control);
+            let hit = unsafe { WindowFromPoint(POINT { x, y }) };
+            unsafe { GetAncestor(hit, GA_ROOT) }.0 as isize == self.hwnd
+        })
+    }
+
+    /// Creates the window behind every other one without activating it, for
+    /// tests that send no input and must not disturb whoever is at the desktop.
+    #[allow(dead_code)] // each test binary uses its own part of the harness
+    pub fn launch_behind(title: &str) -> Option<Self> {
+        let app = Self::create(title, false)?;
+        app.wait_until(Duration::from_secs(3), || app.is_enumerable())
+            .then_some(app)
+    }
+
+    fn create(title: &str, in_front: bool) -> Option<Self> {
         let (window_tx, window_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         *EVENT_SENDER
@@ -460,9 +512,22 @@ impl TestApp {
                 );
             }
 
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = UpdateWindow(hwnd);
-            force_foreground(hwnd);
+            if in_front {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = UpdateWindow(hwnd);
+                force_foreground(hwnd);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_BOTTOM),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
 
             let mut origin = POINT::default();
             let _ = ClientToScreen(hwnd, &mut origin);
@@ -492,7 +557,7 @@ impl TestApp {
         let (hwnd, button, edit, edit2, checkbox, listbox, client_origin) =
             window_rx.recv_timeout(Duration::from_secs(5)).ok()?;
 
-        let app = Self {
+        Some(Self {
             hwnd,
             button,
             edit,
@@ -502,13 +567,7 @@ impl TestApp {
             client_origin,
             events: event_rx,
             thread: Some(thread),
-        };
-        // Activation is asynchronous: the window manager raises the window
-        // after the creating thread has already reported its origin. Input
-        // sent before it is actually in front lands on whatever still covers
-        // it.
-        app.wait_until_on_top(Duration::from_secs(3))?;
-        Some(app)
+        })
     }
 
     pub fn hwnd(&self) -> isize {

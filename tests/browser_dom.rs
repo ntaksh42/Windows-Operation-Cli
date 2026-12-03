@@ -94,6 +94,9 @@ impl Browser {
                 "--new-window",
                 "--no-first-run",
                 "--no-default-browser-check",
+                // A new profile otherwise opens with a sync notice, which
+                // disables the window behind it.
+                "--inprivate",
                 &format!("--user-data-dir={}", profile.display()),
                 &probe_page(),
             ])

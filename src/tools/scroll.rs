@@ -9,7 +9,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
 use crate::input_sim;
 use crate::params::ListOrString;
-use crate::tools::support::resolve_point_optional;
+use crate::semantic::{self, PointTarget};
+use crate::tools::support::{describe_node, resolve_node_required, resolve_point_optional};
 
 const NOTCH_INTERVAL: Duration = Duration::from_millis(50);
 const SHIFT_KEY_WAIT: Duration = Duration::from_millis(50);
@@ -55,7 +56,7 @@ pub struct ScrollParams {
     /// Target coordinates `[x, y]`. Optional — defaults to the current
     /// cursor position.
     pub loc: Option<ListOrString<i32>>,
-    /// UI element label/id from the most recent Snapshot.
+    /// UI element id from the most recent Snapshot.
     pub label: Option<i64>,
     /// Scroll axis: `vertical` (default) or `horizontal`.
     #[serde(rename = "type")]
@@ -93,7 +94,7 @@ pub fn scroll(params: ScrollParams) -> Result<String, String> {
     }
 
     if crate::background::reason().is_some() {
-        return scroll_in_background(&params, scroll_type, direction, wheel_times as u32);
+        return scroll_in_background(params, scroll_type, direction, wheel_times as u32);
     }
 
     // Tell the human the desktop is being driven; concurrent manual input
@@ -164,42 +165,46 @@ pub fn scroll(params: ScrollParams) -> Result<String, String> {
 /// lines.
 const STEPS_PER_NOTCH: u32 = 3;
 
-/// Background-mode `Scroll`: scrolls the labelled element's scroll container
-/// through UI Automation instead of moving the cursor and turning the wheel.
+/// Background-mode `Scroll`: scrolls the container around the element through
+/// UI Automation instead of moving the cursor and turning the wheel.
 fn scroll_in_background(
-    params: &ScrollParams,
+    params: ScrollParams,
     scroll_type: ScrollType,
     direction: ScrollDirection,
     wheel_times: u32,
 ) -> Result<String, String> {
-    let label = params.label.ok_or_else(|| {
-        "Background mode scrolls through UI Automation, which needs a label from Snapshot; \
-         loc coordinates would need the mouse wheel."
-            .to_string()
-    })?;
     if params.modifier.is_some() {
+        crate::background::ensure_input_allowed("Scroll with a modifier")?;
+    }
+    if params.loc.is_none() && params.label.is_none() {
         return Err(
-            "modifier needs keyboard input, which background mode does not send.".to_string(),
+            "Background mode does not scroll at the cursor, which is the user's. Pass a label \
+             or loc from Snapshot."
+                .to_string(),
         );
     }
-    let node = crate::tools::support::resolve_label_value(label)?;
+    let node = resolve_node_required(params.loc, params.label, PointTarget::Any)?;
     let forward = matches!(direction, ScrollDirection::Down | ScrollDirection::Right);
-    let steps = crate::uia::scroll_element(
+    let scrolled = semantic::scroll(
         &node,
         scroll_type == ScrollType::Horizontal,
         forward,
         wheel_times * STEPS_PER_NOTCH,
     )?;
-    let end = if steps < wheel_times * STEPS_PER_NOTCH {
-        " (reached the end of the scroll range)"
+    let position = scrolled
+        .percent
+        .map(|percent| format!(" Now at {percent:.0}%."))
+        .unwrap_or_default();
+    let target = describe_node(&node);
+    let (scroll_type, direction) = (scroll_type.label(), direction.label());
+    Ok(if scrolled.moved {
+        format!(
+            "Scrolled {scroll_type} {direction} by {wheel_times} wheel times at {target} \
+             (background mode).{position}"
+        )
     } else {
-        ""
-    };
-    Ok(format!(
-        "Scrolled {} {} by {wheel_times} wheel times at element {label} (background mode){end}.",
-        scroll_type.label(),
-        direction.label()
-    ))
+        format!("The view at {target} did not scroll {direction} (background mode).{position}")
+    })
 }
 
 #[cfg(test)]

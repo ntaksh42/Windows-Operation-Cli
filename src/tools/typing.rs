@@ -13,7 +13,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 use crate::input_sim::{self, MouseButton};
 use crate::params::{BoolOrString, ListOrString, opt_bool};
-use crate::tools::support::resolve_point_required;
+use crate::semantic::{self, PointTarget, WrittenValue};
+use crate::tools::support::{describe_node, resolve_node_required, resolve_point_required};
+use crate::window;
 
 /// Strings at least this long, with no control characters, are typed via a
 /// clipboard paste instead of per-character `SendInput` calls — bypasses the
@@ -60,7 +62,7 @@ pub struct TypeParams {
     pub text: String,
     /// Target coordinates `[x, y]`. Provide either `loc` or `label`.
     pub loc: Option<ListOrString<i32>>,
-    /// UI element label/id from the most recent Snapshot. Provide either
+    /// UI element id from the most recent Snapshot. Provide either
     /// `loc` or `label`.
     pub label: Option<i64>,
     /// Clear existing text (Ctrl+A, Backspace) before typing. Defaults to
@@ -77,7 +79,7 @@ pub struct TypeParams {
 /// message.
 pub fn type_text(params: TypeParams) -> Result<String, String> {
     if crate::background::reason().is_some() {
-        return type_in_background(&params);
+        return type_in_background(params);
     }
     // Tell the human the desktop is being driven; concurrent manual input
     // steals focus and breaks the capture path.
@@ -94,35 +96,28 @@ pub fn type_text(params: TypeParams) -> Result<String, String> {
     Ok(format!("Typed {} at ({x},{y}).{warning}", params.text))
 }
 
-/// Background-mode `Type`: sets the labelled field's value through UI
-/// Automation instead of clicking and sending keys.
-fn type_in_background(params: &TypeParams) -> Result<String, String> {
-    let label = params.label.ok_or_else(|| {
-        "Background mode types through UI Automation, which needs a label from Snapshot; \
-         loc coordinates would need mouse and keyboard input."
-            .to_string()
-    })?;
+/// Background-mode `Type`: sets the field's value through UI Automation
+/// instead of clicking and sending keys.
+fn type_in_background(params: TypeParams) -> Result<String, String> {
     if opt_bool(&params.press_enter, false)? {
-        return Err(
-            "press_enter needs keyboard input, which background mode does not send. \
-                    Invoke the submit button with InvokeElement instead."
-                .to_string(),
-        );
+        crate::background::ensure_input_allowed("press_enter").map_err(|error| {
+            format!("{error} To submit, press the form's button. Nothing was sent.")
+        })?;
     }
     let clear = opt_bool(&params.clear, false)?;
     let edit = background_edit(clear, params.caret_position.unwrap_or(CaretPosition::Idle));
-    let node = crate::tools::support::resolve_label_value(label)?;
+    let node = resolve_node_required(params.loc, params.label, PointTarget::Text)?;
     let value = set_value_report(&node, &params.text, edit)?;
     Ok(format!(
-        "Typed {} into element {label} (background mode). {value}",
-        params.text
+        "Typed into {} (background mode). {value}",
+        describe_node(&node)
     ))
 }
 
 /// How background mode applies `clear` and `caret_position`: there is no caret
 /// to place, so `idle` appends like `end`.
-pub(crate) fn background_edit(clear: bool, caret: CaretPosition) -> crate::uia::ValueEdit {
-    use crate::uia::ValueEdit;
+pub(crate) fn background_edit(clear: bool, caret: CaretPosition) -> crate::semantic::ValueEdit {
+    use crate::semantic::ValueEdit;
     match (clear, caret) {
         (true, _) => ValueEdit::Replace,
         (false, CaretPosition::Start) => ValueEdit::Prepend,
@@ -134,14 +129,18 @@ pub(crate) fn background_edit(clear: bool, caret: CaretPosition) -> crate::uia::
 pub(crate) fn set_value_report(
     node: &crate::state::ElementNode,
     text: &str,
-    edit: crate::uia::ValueEdit,
+    edit: crate::semantic::ValueEdit,
 ) -> Result<String, String> {
-    let value = crate::uia::set_element_value(node, text, edit)?;
-    let shown: String = value.chars().take(120).collect();
-    Ok(if value.contains(text) {
-        format!("Field now holds {shown:?}.")
-    } else {
-        format!("Input warning: the field reports {shown:?}, which does not contain the text.")
+    let shown = |value: &str| -> String { value.chars().take(120).collect() };
+    Ok(match semantic::set_value(node, text, edit)? {
+        WrittenValue::Confirmed(value) => format!("Field now holds {:?}.", shown(&value)),
+        WrittenValue::Different(value) => format!(
+            "Input warning: the field reports {:?}, which is not the text that was set.",
+            shown(&value)
+        ),
+        WrittenValue::Hidden => {
+            "It is a password field, so the result was not read back.".to_string()
+        }
     })
 }
 
@@ -166,7 +165,7 @@ pub(crate) fn type_at_report(
     clear: bool,
     press_enter: bool,
 ) -> Result<Option<&'static str>, String> {
-    input_sim::click_once(x, y, MouseButton::Left, input_sim::input_settle_delay())?;
+    click_to_focus(x, y)?;
 
     match caret_position {
         CaretPosition::Start => input_sim::key_tap(VK_HOME.0, KEY_WAIT)?,
@@ -204,6 +203,38 @@ pub(crate) fn type_at_report(
         input_sim::key_tap(VK_RETURN.0, KEY_WAIT)?;
     }
     Ok(warning)
+}
+
+/// How long the clicked window may take to become the active one.
+const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Clicks the field and makes sure the keys will reach the window that was
+/// clicked.
+///
+/// A floating button of another program can lie over the field. It takes the
+/// click without becoming active, and the text would go to whatever was active
+/// before.
+fn click_to_focus(x: i32, y: i32) -> Result<(), String> {
+    let clicked = window::root_window_at(x, y);
+    let before = window::foreground_handle();
+    input_sim::click_once(x, y, MouseButton::Left, input_sim::input_settle_delay())?;
+    let Some(clicked) = clicked else {
+        return Ok(());
+    };
+    let deadline = std::time::Instant::now() + ACTIVATION_TIMEOUT;
+    // Another window becoming active is an answer to the click: the taskbar's
+    // search box opens the search window.
+    while window::foreground_handle() == before && !window::has_keyboard(clicked) {
+        if std::time::Instant::now() >= deadline {
+            return Err(format!(
+                "The window at ({x},{y}) took the click but not the keyboard, so no text was \
+                 typed. Another program's window may cover the field; call Snapshot and use the \
+                 field's id."
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
 }
 
 /// Empties the focused control before new text is typed into it.
@@ -339,7 +370,7 @@ mod tests {
 
     #[test]
     fn background_edit_follows_clear_then_caret() {
-        use crate::uia::ValueEdit;
+        use crate::semantic::ValueEdit;
         assert_eq!(
             background_edit(true, CaretPosition::Start),
             ValueEdit::Replace

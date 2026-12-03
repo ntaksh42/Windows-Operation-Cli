@@ -14,7 +14,7 @@ use harness::{TestApp, desktop_lock};
 use windows_operation_cli::input_sim;
 use windows_operation_cli::params::{BoolOrString, ListOrString};
 use windows_operation_cli::state::{self, ElementNode};
-use windows_operation_cli::tools::click::{self, ClickParams};
+use windows_operation_cli::tools::click::{self, ClickButton, ClickParams};
 use windows_operation_cli::tools::multi_edit::{self, MultiEditParams};
 use windows_operation_cli::tools::scroll::{self, ScrollParams};
 use windows_operation_cli::tools::snapshot::{self, SnapshotParams};
@@ -68,7 +68,7 @@ fn type_params(label: u64, text: &str, clear: bool, caret: CaretPosition) -> Typ
 fn typing_sets_the_field_without_moving_the_cursor() {
     let _desktop = desktop_lock();
     let title = "Background Type";
-    let Some(app) = TestApp::launch(title) else {
+    let Some(app) = TestApp::launch_behind(title) else {
         return;
     };
     let _mode = BackgroundMode::on();
@@ -76,8 +76,6 @@ fn typing_sets_the_field_without_moving_the_cursor() {
         .into_iter()
         .find(|node| node.owner_handle == app.hwnd())
         .expect("no edit field found");
-    input_sim::set_cursor_pos(5, 5).unwrap();
-    let cursor = input_sim::get_cursor_pos();
 
     typing::type_text(type_params(
         edit.element_id,
@@ -106,19 +104,19 @@ fn typing_sets_the_field_without_moving_the_cursor() {
         "background typing produced {:?}",
         app.edit_text()
     );
-    assert_eq!(
+    assert_ne!(
         input_sim::get_cursor_pos(),
-        cursor,
-        "background typing moved the cursor"
+        edit.center,
+        "background typing moved the cursor to the field"
     );
 }
 
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
-fn multi_edit_fills_labelled_fields_and_refuses_coordinates() {
+fn multi_edit_fills_fields_by_label_and_by_coordinates() {
     let _desktop = desktop_lock();
     let title = "Background MultiEdit";
-    let Some(app) = TestApp::launch(title) else {
+    let Some(app) = TestApp::launch_behind(title) else {
         return;
     };
     let _mode = BackgroundMode::on();
@@ -143,12 +141,15 @@ fn multi_edit_fills_labelled_fields_and_refuses_coordinates() {
         texts == ["one".to_string(), "two".to_string()]
     }));
 
-    let error = multi_edit::multi_edit(MultiEditParams {
-        locs: Some(ListOrString::List(vec![(1, 1, "x".to_string())])),
+    let (x, y) = edits[0].center;
+    multi_edit::multi_edit(MultiEditParams {
+        locs: Some(ListOrString::List(vec![(x, y, "three".to_string())])),
         labels: None,
     })
-    .unwrap_err();
-    assert!(error.to_lowercase().contains("background mode"), "{error}");
+    .unwrap();
+    assert!(app.wait_until(SETTLE, || {
+        [app.edit_text(), app.edit2_text()].contains(&"three".to_string())
+    }));
 }
 
 #[test]
@@ -156,7 +157,7 @@ fn multi_edit_fills_labelled_fields_and_refuses_coordinates() {
 fn input_only_tools_refuse_instead_of_sending_input() {
     let _desktop = desktop_lock();
     let title = "Background Refusals";
-    let Some(app) = TestApp::launch(title) else {
+    let Some(app) = TestApp::launch_behind(title) else {
         return;
     };
     let _mode = BackgroundMode::on();
@@ -166,7 +167,7 @@ fn input_only_tools_refuse_instead_of_sending_input() {
     let error = click::click(ClickParams {
         loc: Some(ListOrString::List(vec![10, 10])),
         label: None,
-        button: None,
+        button: Some(ClickButton::Right),
         clicks: Some(1),
         modifier: None,
     })
@@ -182,7 +183,7 @@ fn input_only_tools_refuse_instead_of_sending_input() {
     );
 
     let error = scroll::scroll(ScrollParams {
-        loc: Some(ListOrString::List(vec![10, 10])),
+        loc: None,
         label: None,
         scroll_type: None,
         direction: None,

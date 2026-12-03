@@ -2,12 +2,21 @@
 //! `launch` mode (docs/SPEC.md §1).
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows::Win32::System::Threading::{
+    CreateProcessW, GetProcessId, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
+    STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
+};
+use windows::Win32::UI::Shell::{
+    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, SW_SHOWNORMAL};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::{powershell, win};
 
@@ -93,10 +102,6 @@ fn find_lnk_files(dir: &Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-fn ps_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
 /// Title-cases each whitespace-separated word, mirroring Python's `str.title()`
 /// as used for the App tool's response messages.
 pub fn title_case(s: &str) -> String {
@@ -112,9 +117,6 @@ pub fn title_case(s: &str) -> String {
         .join(" ")
 }
 
-/// Launches a Start Menu app matching `name` (fuzzy, score_cutoff 70).
-/// Returns `(response, status_code, pid, matched_name)`; `pid` is `None` when unknown
-/// (e.g. `shell:AppsFolder` launches, which `Start-Process` does not report).
 /// The Start Menu listing from the last lookup. `Get-StartApps` is a
 /// PowerShell run of its own — most of a launch's time — and the listing only
 /// changes when software is installed, so it is fetched again only when a name
@@ -155,26 +157,128 @@ fn find_start_app(name: &str) -> Option<(String, String)> {
     None
 }
 
-/// Activates a packaged app through the shell, in-process. Going through
-/// `Start-Process` cost a PowerShell run, and checking the AppID first
-/// another; the shell refuses an unknown AppID by itself.
-fn open_apps_folder_item(app_id: &str) -> bool {
+/// Opens `target` (a file, a shortcut, or a `shell:` item) through the shell,
+/// in-process: going through `Start-Process` cost a PowerShell run. Returns the
+/// new process id when the shell reports one, which it does not for a packaged
+/// app or a launch handed to a running instance.
+///
+/// In background mode the window is asked to show without activating. Programs
+/// are free to ignore that, which is what [`crate::foreground`] is for.
+fn shell_open(target: &str) -> Result<Option<u32>, String> {
     let _ = crate::uia::ensure_com_initialized();
-    let target = HSTRING::from(format!("shell:AppsFolder\\{app_id}"));
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &target,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
+    let target = HSTRING::from(target);
+    let show = if crate::background::reason().is_some() {
+        SW_SHOWNOACTIVATE
+    } else {
+        SW_SHOWNORMAL
     };
-    // ShellExecute reports success as a value greater than 32.
-    result.0 as usize > 32
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI,
+        lpVerb: w!("open"),
+        lpFile: PCWSTR(target.as_ptr()),
+        nShow: show.0,
+        ..Default::default()
+    };
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(|error| error.message())?;
+        if info.hProcess.is_invalid() {
+            return Ok(None);
+        }
+        let pid = GetProcessId(info.hProcess);
+        let _ = CloseHandle(info.hProcess);
+        Ok((pid != 0).then_some(pid))
+    }
 }
 
+/// Starts a program that shows its first window without activating it.
+///
+/// The process is otherwise what `std::process::Command` starts with its
+/// standard streams set to null. That type cannot set the initial show state,
+/// without which a browser is in front before anything can be done about it.
+pub fn spawn_unactivated(
+    executable: &str,
+    args: &[String],
+    cwd: Option<&str>,
+) -> Result<u32, String> {
+    let mut command_line = quote_argument(executable, true);
+    for arg in args {
+        if arg.contains('\0') {
+            return Err("an argument contains a NUL character".to_string());
+        }
+        command_line.push(' ');
+        command_line += &quote_argument(arg, false);
+    }
+    let mut command_line: Vec<u16> = command_line.encode_utf16().chain(Some(0)).collect();
+    let executable = HSTRING::from(executable);
+    let cwd = cwd.map(HSTRING::from);
+    // The server's own streams carry the MCP connection.
+    let null_device = File::options()
+        .read(true)
+        .write(true)
+        .open("NUL")
+        .map_err(|error| error.to_string())?;
+    let stream = HANDLE(null_device.as_raw_handle());
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        dwFlags: STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES,
+        wShowWindow: SW_SHOWNOACTIVATE.0 as u16,
+        hStdInput: stream,
+        hStdOutput: stream,
+        hStdError: stream,
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    unsafe {
+        SetHandleInformation(stream, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT)
+            .map_err(|error| error.message())?;
+        CreateProcessW(
+            &executable,
+            Some(PWSTR(command_line.as_mut_ptr())),
+            None,
+            None,
+            true,
+            PROCESS_CREATION_FLAGS(0),
+            None,
+            cwd.as_ref()
+                .map_or(PCWSTR::null(), |cwd| PCWSTR(cwd.as_ptr())),
+            &startup,
+            &mut process,
+        )
+        .map_err(|error| error.message())?;
+        let _ = CloseHandle(process.hThread);
+        let _ = CloseHandle(process.hProcess);
+    }
+    Ok(process.dwProcessId)
+}
+
+/// Quotes one argument the way the C runtime takes a command line apart.
+fn quote_argument(arg: &str, always: bool) -> String {
+    if !always && !arg.is_empty() && !arg.contains([' ', '\t', '\n', '"']) {
+        return arg.to_string();
+    }
+    let mut quoted = String::from('"');
+    let mut backslashes = 0;
+    for character in arg.chars() {
+        if character == '\\' {
+            backslashes += 1;
+        } else {
+            // Backslashes mean themselves unless a quote follows them.
+            if character == '"' {
+                quoted.extend(std::iter::repeat_n('\\', backslashes + 1));
+            }
+            backslashes = 0;
+        }
+        quoted.push(character);
+    }
+    quoted.extend(std::iter::repeat_n('\\', backslashes));
+    quoted.push('"');
+    quoted
+}
+
+/// Launches a Start Menu app matching `name` (fuzzy, score_cutoff 70).
+/// Returns `(response, status_code, pid, matched_name)`; `pid` is `None` when
+/// unknown.
 pub fn launch_app(name: &str) -> (String, i32, Option<u32>, String) {
     let Some((matched_key, appid)) = find_start_app(name) else {
         return (
@@ -184,27 +288,52 @@ pub fn launch_app(name: &str) -> (String, i32, Option<u32>, String) {
             name.to_string(),
         );
     };
-    if Path::new(&appid).exists() || appid.contains('\\') {
-        let exe_path = win::resolve_known_folder_guid_path(&appid);
-        let command = format!(
-            "Start-Process {} -PassThru | Select-Object -ExpandProperty Id",
-            ps_quote(&exe_path)
-        );
-        let (response, status) = powershell::execute_command(&command, 10, None);
-        let pid = if status == 0 {
-            response.trim().parse::<u32>().ok()
-        } else {
-            None
-        };
-        (response, status, pid, matched_key)
-    } else if open_apps_folder_item(&appid) {
-        (String::new(), 0, None, matched_key)
+    let target = if Path::new(&appid).exists() || appid.contains('\\') {
+        win::resolve_known_folder_guid_path(&appid)
     } else {
-        (
-            format!("Invalid app identifier: {appid}"),
+        format!("shell:AppsFolder\\{appid}")
+    };
+    match shell_open(&target) {
+        Ok(pid) => (String::new(), 0, pid, matched_key),
+        Err(error) => (
+            format!("Could not launch {}: {error}", title_case(&matched_key)),
             1,
             None,
             matched_key,
-        )
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Shell::CommandLineToArgvW;
+
+    #[test]
+    fn quoted_arguments_are_taken_apart_the_same() {
+        let args = [
+            r"C:\Program Files\a.exe",
+            "plain",
+            "",
+            "two words",
+            r#"say "hi""#,
+            r"ends with \",
+            r#"a\\"b"#,
+            r"--user-data-dir=C:\some dir\",
+        ];
+        let line: Vec<String> = args
+            .iter()
+            .enumerate()
+            .map(|(index, arg)| quote_argument(arg, index == 0))
+            .collect();
+        let line = HSTRING::from(line.join(" "));
+        let mut count = 0;
+        let parsed: Vec<String> = unsafe {
+            let parsed = CommandLineToArgvW(&line, &mut count);
+            (0..count as usize)
+                .map(|index| (*parsed.add(index)).to_string().unwrap())
+                .collect()
+        };
+        assert_eq!(parsed, args);
     }
 }

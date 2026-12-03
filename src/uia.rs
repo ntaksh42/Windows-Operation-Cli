@@ -18,8 +18,8 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::Ole::{
-    SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
-    SafeArrayUnaccessData,
+    SafeArrayAccessData, SafeArrayCreateVector, SafeArrayDestroy, SafeArrayGetLBound,
+    SafeArrayGetUBound, SafeArrayUnaccessData,
 };
 use windows::Win32::System::Variant::{
     VARIANT, VARIANT_0_0, VARIANT_0_0_0, VT_ARRAY, VT_BOOL, VT_BSTR, VT_I4, VT_R8,
@@ -54,8 +54,11 @@ pub struct RawElement {
     pub is_scrollable: bool,
     pub vertical_scroll_percent: f64,
     /// `ValuePattern.Value`, cut to [`MAX_VALUE_CHARS`]: what an input field
-    /// holds, which its `Name` (the field's label) does not say.
+    /// holds, which its `Name` (the field's label) does not say. Empty for a
+    /// password field.
     pub value: String,
+    /// What the control is set to: `checked`, `selected`, `expanded` and so on.
+    pub states: Vec<&'static str>,
 }
 
 /// Longest value kept per element. Values are read to report what changed,
@@ -105,20 +108,39 @@ impl Drop for ComApartment {
     }
 }
 
-/// Creates the `IUIAutomation` root object (`CUIAutomation`).
+/// How long a connection to a provider, and one call into it, may take before
+/// UI Automation gives up on it. A slow provider still needs seconds for a
+/// whole subtree; a hung one is what these stop.
+const CONNECTION_TIMEOUT_MS: u32 = 2_000;
+const TRANSACTION_TIMEOUT_MS: u32 = 20_000;
+
+/// Creates the UI Automation client every tool uses.
+///
+/// `AutoSetFocus` is off. Left at its default, each control pattern call first
+/// sets focus to its target, which brings the target's window in front of
+/// whatever the user is doing.
+///
+/// `CUIAutomation8` rather than `CUIAutomation`: the older object has no
+/// `IUIAutomation2`, so neither that setting nor a timeout can be applied to it
+/// and a call into a hung window never returns.
 pub fn create_automation() -> WinResult<IUIAutomation> {
-    unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+    unsafe {
+        let automation: IUIAutomation2 =
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+        automation.SetAutoSetFocus(false)?;
+        automation.SetConnectionTimeout(CONNECTION_TIMEOUT_MS)?;
+        automation.SetTransactionTimeout(TRANSACTION_TIMEOUT_MS)?;
+        automation.cast()
+    }
 }
 
-/// Bounds the next UIA provider transaction. `IUIAutomation2` is available on
-/// supported Windows versions; callers keep using the base interface for the
-/// rest of the API surface.
-pub fn set_transaction_timeout(automation: &IUIAutomation, timeout_ms: u32) -> Result<(), String> {
-    let automation: IUIAutomation2 = automation.cast().map_err(|error| error.to_string())?;
+/// Bounds how long the next calls into a provider may take.
+pub fn set_transaction_timeout(automation: &IUIAutomation, timeout: Duration) -> WinResult<()> {
+    let millis = timeout.as_millis().clamp(1, u32::MAX as u128) as u32;
     unsafe {
         automation
-            .SetTransactionTimeout(timeout_ms)
-            .map_err(|error| error.to_string())
+            .cast::<IUIAutomation2>()?
+            .SetTransactionTimeout(millis)
     }
 }
 
@@ -208,6 +230,27 @@ fn variant_i4(value: i32) -> VARIANT {
     variant
 }
 
+/// Builds a `VARIANT` holding an array of `VT_I4`, the type of a runtime id.
+fn variant_i4_array(values: &[i32]) -> VARIANT {
+    let mut variant = VARIANT::default();
+    unsafe {
+        let array = SafeArrayCreateVector(VT_I4, 0, values.len() as u32);
+        let mut data = std::ptr::null_mut();
+        if !array.is_null() && SafeArrayAccessData(array, &mut data).is_ok() {
+            std::ptr::copy_nonoverlapping(values.as_ptr(), data.cast::<i32>(), values.len());
+            let _ = SafeArrayUnaccessData(array);
+        }
+        variant.Anonymous.Anonymous = ManuallyDrop::new(VARIANT_0_0 {
+            vt: VT_ARRAY | VT_I4,
+            wReserved1: 0,
+            wReserved2: 0,
+            wReserved3: 0,
+            Anonymous: VARIANT_0_0_0 { parray: array },
+        });
+    }
+    variant
+}
+
 /// Builds a `VARIANT` holding a `VT_BOOL` value (used for property conditions).
 fn variant_bool(value: bool) -> VARIANT {
     let mut variant = VARIANT::default();
@@ -253,6 +296,10 @@ pub fn build_cache_request(
             UIA_ClassNamePropertyId,
             UIA_ClickablePointPropertyId,
             UIA_ValueValuePropertyId,
+            UIA_IsPasswordPropertyId,
+            UIA_ToggleToggleStatePropertyId,
+            UIA_SelectionItemIsSelectedPropertyId,
+            UIA_ExpandCollapseExpandCollapseStatePropertyId,
         ] {
             cache.AddProperty(property)?;
         }
@@ -386,30 +433,49 @@ unsafe fn read_element(element: &IUIAutomationElement) -> RawElement {
             .and_then(|array| runtime_id_from_safe_array(array).ok())
             .unwrap_or_default();
         let mut supported_actions = Vec::new();
+        let mut states = Vec::new();
         if element
             .GetCachedPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
             .is_ok()
         {
             supported_actions.push(crate::state::SupportedAction::Invoke);
         }
-        if element
+        if let Ok(item) = element
             .GetCachedPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
-            .is_ok()
         {
             supported_actions.push(crate::state::SupportedAction::SelectionItem);
+            if item
+                .CachedIsSelected()
+                .is_ok_and(|selected| selected.as_bool())
+            {
+                states.push("selected");
+            }
         }
-        if element
-            .GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
-            .is_ok()
+        if let Ok(toggle) =
+            element.GetCachedPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
         {
             supported_actions.push(crate::state::SupportedAction::Toggle);
+            states.extend(
+                toggle
+                    .CachedToggleState()
+                    .map(crate::semantic::toggle_state_name),
+            );
         }
-        if element
+        if let Ok(expand) = element
             .GetCachedPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
-            .is_ok()
         {
             supported_actions.push(crate::state::SupportedAction::ExpandCollapse);
+            states.extend(
+                expand
+                    .CachedExpandCollapseState()
+                    .ok()
+                    .and_then(crate::semantic::expand_state_name),
+            );
         }
+        // An unreadable flag counts as a password.
+        let secret = element
+            .CachedIsPassword()
+            .map_or(true, |secret| secret.as_bool());
 
         // The clickable point is read from the cache rather than through
         // `GetClickablePoint`, a live cross-process call measured at ~12ms per
@@ -437,7 +503,12 @@ unsafe fn read_element(element: &IUIAutomationElement) -> RawElement {
             is_scrollable,
             vertical_scroll_percent,
             clickable_point,
-            value: cached_value(element),
+            value: if secret {
+                String::new()
+            } else {
+                cached_value(element)
+            },
+            states,
         }
     }
 }
@@ -515,7 +586,7 @@ unsafe fn cached_clickable_point(element: &IUIAutomationElement) -> Option<(i32,
     }
 }
 
-unsafe fn runtime_id_from_safe_array(
+pub(crate) unsafe fn runtime_id_from_safe_array(
     array: *mut windows::Win32::System::Com::SAFEARRAY,
 ) -> WinResult<Vec<i32>> {
     unsafe {
@@ -585,162 +656,139 @@ pub fn walk_window(
     }
 }
 
-fn find_matching_element(
+/// Control types that stand for a piece of data. A list that recycles its rows
+/// hands a row's runtime id to the next item shown there, so for these the name
+/// has to match as well.
+const ITEM_CONTROL_TYPES: &[&str] = &["listitem", "treeitem", "dataitem", "menuitem", "tabitem"];
+
+pub(crate) const OWNER_REPLACED: &str = "The element's window is closed, and its handle now belongs to another \
+     application. Call Snapshot again";
+
+/// Finds the live element a Snapshot recorded, or refuses.
+///
+/// The runtime id names the element itself. Toolkits that rebuild their tree
+/// (web content, above all) give the same control a new one, and a Win32 list
+/// gives its items none in a capture, so without it the control is recognized by its type, automation id and name — but only if
+/// nothing else in the window had those when the Snapshot was taken, and
+/// exactly one element has them now. Acting on a look-alike is worse than an
+/// error.
+pub(crate) fn find_matching_element(
     automation: &IUIAutomation,
     identity: &crate::state::ElementNode,
 ) -> Result<IUIAutomationElement, String> {
+    if !crate::window::exists(identity.owner_handle) {
+        return Err("Element owner window is closed".to_string());
+    }
+    if !identity.owner_is_same() {
+        return Err(OWNER_REPLACED.to_string());
+    }
+    if !crate::window::is_responding(identity.owner_handle, Duration::from_secs(2)) {
+        return Err("The element's window is not responding".to_string());
+    }
     let hwnd = HWND(identity.owner_handle as *mut _);
     unsafe {
         let root = automation
             .ElementFromHandle(hwnd)
             .map_err(|_| "Element owner window is closed".to_string())?;
-        // AutomationId is stable for the common case. Probe that small subset
-        // first; retain the full RuntimeId search below when it cannot prove a
-        // unique match, preserving the stricter identity contract.
-        if !identity.automation_id.is_empty() {
-            let automation_id = VARIANT::from(identity.automation_id.as_str());
-            if let Ok(condition) =
-                automation.CreatePropertyCondition(UIA_AutomationIdPropertyId, &automation_id)
-                && let Ok(candidates) = root.FindAll(TreeScope_Subtree, &condition)
-            {
-                let mut exact_matches = Vec::new();
-                for index in 0..candidates.Length().map_err(|error| error.to_string())? {
-                    let element = candidates
-                        .GetElement(index)
-                        .map_err(|error| error.to_string())?;
-                    let runtime_id = element.GetRuntimeId().map_err(|error| error.to_string())?;
-                    let current = runtime_id_from_safe_array(runtime_id)
-                        .map_err(|error| error.to_string())?;
-                    if current == identity.runtime_id {
-                        exact_matches.push(element);
-                    }
-                }
-                match exact_matches.len() {
-                    1 => return Ok(exact_matches.remove(0)),
-                    count if count > 1 => {
-                        return Err(format!(
-                            "Element {} runtime identity matched {count} elements",
-                            identity.element_id
-                        ));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let condition = automation
-            .CreateTrueCondition()
-            .map_err(|error| error.to_string())?;
-        let array = root
-            .FindAll(TreeScope_Subtree, &condition)
-            .map_err(|error| error.to_string())?;
-        let mut matches = Vec::new();
-        let mut guarded_fallbacks = Vec::new();
-        for index in 0..array.Length().map_err(|error| error.to_string())? {
-            let element = array.GetElement(index).map_err(|error| error.to_string())?;
-            let runtime_id = element.GetRuntimeId().map_err(|error| error.to_string())?;
-            let current =
-                runtime_id_from_safe_array(runtime_id).map_err(|error| error.to_string())?;
-            if current == identity.runtime_id {
-                matches.push(element);
-                continue;
-            }
-            if !identity.automation_id.is_empty()
-                && element
-                    .CurrentAutomationId()
-                    .is_ok_and(|value| value == identity.automation_id.as_str())
-                && element
-                    .CurrentControlType()
-                    .is_ok_and(|value| control_type_name(value.0) == identity.control_type)
-                && element.CurrentBoundingRectangle().is_ok_and(|rect| {
-                    (rect.left, rect.top, rect.right, rect.bottom) == identity.bounding_box
-                })
-            {
-                guarded_fallbacks.push(element);
-            }
-        }
-        let matches = if matches.is_empty() {
-            guarded_fallbacks
-        } else {
-            matches
+        let by_runtime_id = || {
+            let id = variant_i4_array(&identity.runtime_id);
+            automation
+                .CreatePropertyCondition(UIA_RuntimeIdPropertyId, &id)
+                .and_then(|condition| root.FindFirst(TreeScope_Subtree, &condition))
         };
-        if matches.len() != 1 {
-            return Err(format!(
-                "Element {} runtime identity matched {} elements",
-                identity.element_id,
-                matches.len()
-            ));
+        if !identity.runtime_id.is_empty()
+            && let Ok(element) = by_runtime_id()
+        {
+            let same_type = element
+                .CurrentControlType()
+                .is_ok_and(|value| control_type_name(value.0) == identity.control_type);
+            let name = element.CurrentName().unwrap_or_default().to_string();
+            let is_item = ITEM_CONTROL_TYPES.contains(&identity.control_type.as_str());
+            if same_type && (!is_item || name == identity.name) {
+                return Ok(element);
+            }
+            if same_type {
+                return Err(format!(
+                    "Element {} was {:?} and now shows {name:?}; the list changed since the \
+                     last Snapshot. Call Snapshot again",
+                    identity.element_id, identity.name
+                ));
+            }
         }
-        Ok(matches[0].clone())
+
+        let mut candidates = look_alikes(automation, &root, identity)?;
+        if candidates.len() == 1 && identity.unique {
+            return Ok(candidates.remove(0));
+        }
+        Err(format!(
+            "Element {} ({:?}) is no longer there{}. Call Snapshot again",
+            identity.element_id,
+            identity.name,
+            match candidates.len() {
+                0 => String::new(),
+                count => format!(", and {count} similar element(s) cannot be told apart from it"),
+            }
+        ))
     }
 }
 
-pub fn invoke_matching_element(
+/// The elements under `root` with `identity`'s type, automation id and name.
+unsafe fn look_alikes(
+    automation: &IUIAutomation,
+    root: &IUIAutomationElement,
     identity: &crate::state::ElementNode,
-) -> Result<crate::state::SupportedAction, String> {
-    if identity.runtime_id.is_empty() {
-        return Err(format!(
-            "Element {} has no runtime identity",
-            identity.element_id
-        ));
+) -> Result<Vec<IUIAutomationElement>, String> {
+    if identity.automation_id.trim().is_empty() && identity.name.trim().is_empty() {
+        return Ok(Vec::new());
     }
-    ensure_com_initialized()?;
-    let automation = create_automation().map_err(|error| error.to_string())?;
-    let mut element = find_matching_element(&automation, identity)?;
-    if unsafe { element.CurrentIsOffscreen() }
-        .map_err(|error| error.to_string())?
-        .as_bool()
-    {
-        let scroll_item = unsafe {
-            element.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId)
-        }
-        .map_err(|_| {
-            format!(
-                "Element {} is offscreen and does not support ScrollItemPattern",
-                identity.element_id
-            )
-        })?;
-        unsafe { scroll_item.ScrollIntoView() }.map_err(|error| error.to_string())?;
-        std::thread::sleep(Duration::from_millis(100));
-        element = find_matching_element(&automation, identity)?;
-    }
-    let action = crate::state::SupportedAction::highest_priority(&identity.supported_actions)
-        .ok_or_else(|| {
-            format!(
-                "Element {} has no supported semantic UIA action",
-                identity.element_id
-            )
-        })?;
-    unsafe {
-        let result: WinResult<()> = (|| {
-            match action {
-                crate::state::SupportedAction::Invoke => element
-                    .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?
-                    .Invoke()?,
-                crate::state::SupportedAction::SelectionItem => element
-                    .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
-                        UIA_SelectionItemPatternId,
-                    )?
-                    .Select()?,
-                crate::state::SupportedAction::Toggle => element
-                    .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)?
-                    .Toggle()?,
-                crate::state::SupportedAction::ExpandCollapse => {
-                    let pattern = element
-                        .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
-                            UIA_ExpandCollapsePatternId,
-                        )?;
-                    if pattern.CurrentExpandCollapseState()? == ExpandCollapseState_Collapsed {
-                        pattern.Expand()?;
-                    } else {
-                        pattern.Collapse()?;
-                    }
+    let search = || -> WinResult<Vec<IUIAutomationElement>> {
+        unsafe {
+            let same = |property, value: &str| {
+                automation.CreatePropertyCondition(property, &VARIANT::from(value))
+            };
+            let condition = automation.CreateAndCondition(
+                &same(UIA_AutomationIdPropertyId, &identity.automation_id)?,
+                &same(UIA_NamePropertyId, &identity.name)?,
+            )?;
+            let found = root.FindAll(TreeScope_Subtree, &condition)?;
+            let mut matches = Vec::new();
+            for index in 0..found.Length()? {
+                let element = found.GetElement(index)?;
+                if control_type_name(element.CurrentControlType()?.0) == identity.control_type {
+                    matches.push(element);
                 }
             }
-            Ok(())
-        })();
-        result.map_err(|error| error.to_string())?;
+            Ok(matches)
+        }
+    };
+    search().map_err(|error| format!("The element's window could not be searched: {error}"))
+}
+
+pub(crate) fn control_type_condition(
+    automation: &IUIAutomation,
+    control_type: UIA_CONTROLTYPE_ID,
+) -> WinResult<IUIAutomationCondition> {
+    unsafe {
+        automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &variant_i4(control_type.0))
     }
-    Ok(action)
+}
+
+/// The descendants of `element` with a control type.
+pub(crate) fn find_by_type(
+    automation: &IUIAutomation,
+    element: &IUIAutomationElement,
+    control_type: UIA_CONTROLTYPE_ID,
+) -> Vec<IUIAutomationElement> {
+    let search = || -> WinResult<Vec<IUIAutomationElement>> {
+        unsafe {
+            let condition = control_type_condition(automation, control_type)?;
+            let found = element.FindAll(TreeScope_Descendants, &condition)?;
+            (0..found.Length()?)
+                .map(|index| found.GetElement(index))
+                .collect()
+        }
+    };
+    search().unwrap_or_default()
 }
 
 /// What [`identify_point`] found at a screen coordinate, relative to the
@@ -846,129 +894,6 @@ pub fn clear_focused_element_value() -> Result<bool, String> {
             Ok(()) => Ok(true),
             Err(_) => Ok(false),
         }
-    }
-}
-
-/// How [`set_element_value`] combines new text with what a field holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ValueEdit {
-    Replace,
-    Append,
-    Prepend,
-}
-
-/// Writes text into a Snapshot element through `ValuePattern::SetValue`,
-/// without focusing it or sending keys. Returns the value read back.
-///
-/// Appending and prepending read the current value and write the whole result,
-/// so they replace the field's content in one step (and its undo history).
-pub fn set_element_value(
-    identity: &crate::state::ElementNode,
-    text: &str,
-    edit: ValueEdit,
-) -> Result<String, String> {
-    ensure_com_initialized()?;
-    let automation = create_automation().map_err(|error| error.to_string())?;
-    let element = find_matching_element(&automation, identity)?;
-    unsafe {
-        let pattern = element
-            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-            .map_err(|_| {
-                format!(
-                    "Element {} ({:?}) has no ValuePattern, so its text cannot be set without keyboard input",
-                    identity.element_id, identity.name
-                )
-            })?;
-        if pattern
-            .CurrentIsReadOnly()
-            .map(|read_only| read_only.as_bool())
-            .unwrap_or(true)
-        {
-            return Err(format!(
-                "Element {} ({:?}) is read-only",
-                identity.element_id, identity.name
-            ));
-        }
-        let current = || {
-            pattern
-                .CurrentValue()
-                .map(|value| value.to_string())
-                .unwrap_or_default()
-        };
-        let value = match edit {
-            ValueEdit::Replace => text.to_string(),
-            ValueEdit::Append => current() + text,
-            ValueEdit::Prepend => format!("{text}{}", current()),
-        };
-        pattern
-            .SetValue(&windows::core::BSTR::from(value.as_str()))
-            .map_err(|error| format!("SetValue failed: {error}"))?;
-        Ok(current())
-    }
-}
-
-/// Scrolls the nearest scrollable element at or above a Snapshot element
-/// through `ScrollPattern`, without moving the cursor or sending wheel input.
-/// Each step is one `SmallIncrement`/`SmallDecrement`. Returns how many steps
-/// the provider accepted; scrolling stops early at the end of the range.
-pub fn scroll_element(
-    identity: &crate::state::ElementNode,
-    horizontal: bool,
-    forward: bool,
-    steps: u32,
-) -> Result<u32, String> {
-    ensure_com_initialized()?;
-    let automation = create_automation().map_err(|error| error.to_string())?;
-    let mut element = find_matching_element(&automation, identity)?;
-    unsafe {
-        let walker = automation
-            .ControlViewWalker()
-            .map_err(|error| error.to_string())?;
-        let pattern = loop {
-            if let Ok(pattern) =
-                element.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)
-            {
-                let scrollable = if horizontal {
-                    pattern.CurrentHorizontallyScrollable()
-                } else {
-                    pattern.CurrentVerticallyScrollable()
-                };
-                if scrollable.is_ok_and(|value| value.as_bool()) {
-                    break pattern;
-                }
-            }
-            element = walker.GetParentElement(&element).map_err(|_| {
-                format!(
-                    "Neither element {} ({:?}) nor any container around it can scroll {}",
-                    identity.element_id,
-                    identity.name,
-                    if horizontal {
-                        "horizontally"
-                    } else {
-                        "vertically"
-                    }
-                )
-            })?;
-        };
-        let amount = if forward {
-            ScrollAmount_SmallIncrement
-        } else {
-            ScrollAmount_SmallDecrement
-        };
-        let mut done = 0;
-        for _ in 0..steps {
-            let result = if horizontal {
-                pattern.Scroll(amount, ScrollAmount_NoAmount)
-            } else {
-                pattern.Scroll(ScrollAmount_NoAmount, amount)
-            };
-            match result {
-                Ok(()) => done += 1,
-                Err(error) if done == 0 => return Err(format!("Scroll failed: {error}")),
-                Err(_) => break,
-            }
-        }
-        Ok(done)
     }
 }
 

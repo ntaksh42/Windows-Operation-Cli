@@ -76,7 +76,7 @@ keep image context and memory usage bounded.
 | `WINDOWS_MCP_AUDIT_LOG` | JSONL audit-log path. Each call records only its timestamp, tool name, and success status. |
 | `WINDOWS_MCP_INPUT_SETTLE_MS` | Delay in milliseconds after input actions. Defaults to `20`; values are clamped to `0`–`5000`. |
 | `WINDOWS_MCP_INPUT_OVERLAY` | Set to `0`, `false`, or `off` to suppress the red border shown while the server injects input. The border marks "hands off the desktop": concurrent manual input steals focus mid-action and invalidates DXGI desktop duplication, which then returns black frames. It is excluded from capture, so it never appears in Screenshot or Snapshot output. |
-| `WINDOWS_MCP_BACKGROUND` | Set to `1`, `true`, or `on` to never move the cursor, send keys, or take focus, so the server does not compete with a person using the desktop. The same mode turns on by itself while the session is locked. See [Background mode](#background-mode). |
+| `WINDOWS_MCP_BACKGROUND` | By default the server moves the cursor, sends keys, and takes focus only for calls that pass `headed=true`. Set to `1`, `true`, or `on` to refuse `headed` as well, or to `0`, `false`, or `off` to use mouse and keyboard input for every call. See [Background mode](#background-mode). |
 | `WINDOWS_MCP_CLICK_HOLD_MS` | Milliseconds the button is held between press and release on a click. Defaults to `15`; values are clamped to `0`–`1000`. |
 | `WINDOWS_MCP_SCREENSHOT_BACKEND` | Capture backend: `auto`, `dxgi`, or `gdi`. `auto` (the default) tries GDI first and falls back to DXGI. |
 | `WINDOWS_MCP_SCREENSHOT_SCALE` | Additional scaling applied to screenshots. Defaults to `1`; values are clamped to `0.1`–`1`. |
@@ -91,18 +91,41 @@ in the result.
 
 ## Background mode
 
-Background mode drives windows through UI Automation and `PrintWindow` only.
-It is on when `WINDOWS_MCP_BACKGROUND=1` is set, and whenever the session is
-locked (where injected input would reach the lock screen or be rejected).
+The server works on windows that stay behind yours. It drives them through UI
+Automation, window messages, and `PrintWindow`: the cursor does not move, no keys
+are sent, and an application that comes to the front because of an action is
+sent back. A call that cannot work this way is refused and names `headed=true`,
+which allows input and focus for that one call.
 
-| Tool | In background mode |
+`WINDOWS_MCP_BACKGROUND=1` refuses `headed=true` too. So does a locked session,
+where injected input would reach the lock screen or be rejected.
+
+| Tool | Without `headed=true` |
 | --- | --- |
 | `Snapshot` | Works. While locked, pass `window`; the foreground is the lock screen and `use_vision` is unavailable. |
 | `InvokeElement` | Works (`fallback_to_click` is refused). |
-| `Type` / `MultiEdit` | Need a `label`; the value is set with `ValuePattern`. `clear` replaces, `caret_position=start` prepends, otherwise the text is appended. `press_enter` is refused. |
-| `Scroll` | Needs a `label`; scrolls the nearest `ScrollPattern` container. `modifier` is refused. |
+| `Click` | A plain single left click presses the control at the point or with the id. Other buttons, double clicks, and `modifier` are refused. |
+| `Type` / `MultiEdit` | Set the field's value and read it back. `clear` replaces, `caret_position=start` prepends, otherwise the text is appended. A combo box picks the item with that text. `press_enter` is refused. |
+| `MultiSelect` | Works. |
+| `Scroll` | Scrolls the nearest scrollable container and reports its position. `modifier` is refused. |
+| `App` | `launch` opens the window behind yours, and `resize` works. `switch` is refused. |
 | `Screenshot` | Works. While locked, pass `window`. |
-| `Click` / `Move` / `Shortcut` / `MultiSelect` / `App switch` | Refused with an error. |
+| `Move` / `Shortcut` | Refused. |
+
+Chromium browsers hide their page from UI Automation while another window covers
+them completely. Leave part of the window uncovered, or launch the browser with
+`--disable-features=CalculateNativeWinOcclusion`. They also close the list of a
+web page's `select` at once while they are in the background, so `expand` fails
+on it; `Type` with the item's text chooses it.
+
+WPF changes a check box through UI Automation without raising `Click` or running
+its `Command`; only `Checked` and `Unchecked` are raised. An application that
+relies on the former shows the new state and does nothing. Use `wait_for` to see
+whether it reacted.
+
+For three seconds after an action, Windows is told to refuse applications that
+bring themselves to the front. A click, Alt, or the Windows key ends that early,
+so that what you open comes to the front as usual.
 
 Store (UWP) apps such as Calculator can be suspended while the session is
 locked and then expose no controls.

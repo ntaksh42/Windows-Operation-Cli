@@ -164,7 +164,7 @@ pub fn is_blank(image: &image::RgbaImage) -> bool {
     let raw = image.as_raw();
     let mut sampled = 0u32;
     let mut lit = 0u32;
-    for pixel in raw.chunks_exact(4).step_by(STRIDE) {
+    for pixel in raw.as_chunks::<4>().0.iter().step_by(STRIDE) {
         sampled += 1;
         if pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0 {
             lit += 1;
@@ -312,7 +312,7 @@ unsafe fn capture_output(
                 let target =
                     &mut pixels[y * desc.Width as usize * 4..(y + 1) * desc.Width as usize * 4];
                 target.copy_from_slice(source);
-                for pixel in target.chunks_exact_mut(4) {
+                for pixel in target.as_chunks_mut::<4>().0 {
                     pixel.swap(0, 2);
                     pixel[3] = 255;
                 }
@@ -535,7 +535,7 @@ unsafe fn render_gdi(
 
         // GDI writes 32bpp pixels as BGRA (with a meaningless alpha byte for
         // an opaque desktop capture); swap to RGBA and force full opacity.
-        for pixel in buffer.chunks_exact_mut(4) {
+        for pixel in buffer.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
             pixel[3] = 255;
         }
