@@ -260,6 +260,18 @@ pub struct SnapshotParams {
         description = "Zero-based active display indices to restrict the capture to; omit for the full virtual desktop."
     )]
     pub display: Option<ListOrString<i32>>,
+    #[schemars(
+        description = "Return only elements whose name or automation id contains this text (case-insensitive), instead of the full report. Ids work with InvokeElement as usual."
+    )]
+    pub find: Option<String>,
+    #[schemars(
+        description = "Return only elements of this control type, such as button or edit (case-insensitive), instead of the full report. Combines with find."
+    )]
+    pub role: Option<String>,
+    #[schemars(
+        description = "Return only element counts per window and control type, as a cheap first look before narrowing with find or role. Defaults to false."
+    )]
+    pub summary: Option<BoolOrString>,
 }
 
 /// Text + optional PNG bytes making up a successful `Snapshot` response.
@@ -713,6 +725,93 @@ fn dedupe_stacked_nodes(nodes: &mut Vec<state::ElementNode>) {
     });
 }
 
+/// The short report `find`, `role` and `summary` return instead of the desktop
+/// tables and the full tree. Every element line costs the caller reading, so it
+/// carries only what choosing an id needs.
+struct Narrowing {
+    find: Option<String>,
+    role: Option<String>,
+    summary: bool,
+}
+
+impl Narrowing {
+    fn from_params(params: &SnapshotParams) -> Result<Option<Self>, String> {
+        let summary = opt_bool(&params.summary, false)?;
+        let lowered = |value: &Option<String>| value.as_ref().map(|v| v.to_lowercase());
+        let (find, role) = (lowered(&params.find), lowered(&params.role));
+        Ok(
+            (summary || find.is_some() || role.is_some()).then_some(Self {
+                find,
+                role,
+                summary,
+            }),
+        )
+    }
+
+    fn matches(&self, node: &state::ElementNode) -> bool {
+        self.role
+            .as_ref()
+            .is_none_or(|role| node.control_type.to_lowercase() == *role)
+            && self.find.as_ref().is_none_or(|text| {
+                node.name.to_lowercase().contains(text)
+                    || node.automation_id.to_lowercase().contains(text)
+            })
+    }
+
+    /// `elements` pairs each node with whether another window covers it, and
+    /// `windows` names the owner handles.
+    fn render(
+        &self,
+        windows: &[(isize, String)],
+        elements: &[(&state::ElementNode, bool)],
+    ) -> String {
+        let matched: Vec<_> = elements
+            .iter()
+            .filter(|(node, _)| self.matches(node))
+            .collect();
+        let mut lines = vec![format!("Matches: {}", matched.len())];
+        for (handle, name) in windows {
+            let owned: Vec<_> = matched
+                .iter()
+                .filter(|(node, _)| node.owner_handle == *handle)
+                .collect();
+            if owned.is_empty() {
+                continue;
+            }
+            lines.push(format!("window \"{name}\""));
+            if self.summary {
+                let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+                for (node, _) in &owned {
+                    *counts.entry(node.control_type.as_str()).or_default() += 1;
+                }
+                lines.extend(
+                    counts
+                        .iter()
+                        .map(|(control_type, count)| format!("  {control_type}: {count}")),
+                );
+                continue;
+            }
+            lines.extend(owned.iter().map(|(node, covered)| {
+                let identity = if node.automation_id.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" #{}", node.automation_id)
+                };
+                let covered = if *covered { " [covered]" } else { "" };
+                format!(
+                    "  id={} {} \"{}\"{identity} ({},{}){covered}",
+                    node.element_id,
+                    node.control_type,
+                    display_name(&node.name),
+                    node.center.0,
+                    node.center.1
+                )
+            }));
+        }
+        lines.join("\n")
+    }
+}
+
 fn format_informative_line(node: &state::ElementNode) -> String {
     format!(
         "({},{}) {} \"{}\"",
@@ -1105,6 +1204,11 @@ pub fn validate_params(params: &SnapshotParams) -> Result<(), String> {
     ScanOptions::resolve(params.scope, params.window.clone(), params.timeout_ms)?;
     opt_bool(&params.use_vision, false)?;
     opt_bool(&params.use_annotation, true)?;
+    let narrowed =
+        opt_bool(&params.summary, false)? || params.find.is_some() || params.role.is_some();
+    if narrowed && !opt_bool(&params.use_ui_tree, true)? {
+        return Err("find, role and summary require use_ui_tree=true".to_string());
+    }
     let use_dom = opt_bool(&params.use_dom, false)?;
     let use_ui_tree = opt_bool(&params.use_ui_tree, true)?;
     if use_dom && !use_ui_tree {
@@ -1194,6 +1298,9 @@ fn capture_inner(
     let mut dom_found = false;
     let mut dom_scroll_percent = 0.0;
     let mut window_trees: Vec<WindowTree> = Vec::new();
+    // What the narrowed report needs beyond the node lists.
+    let mut narrowed_windows: Vec<(isize, String)> = Vec::new();
+    let mut narrowed_covered = std::collections::HashSet::<u64>::new();
     let mut uia_truncated = false;
     let mut ia2_truncated = false;
     // Set when a window's own scan carried the capture past `timeout_ms`.
@@ -1486,6 +1593,7 @@ fn capture_inner(
                 continue;
             }
 
+            let narrowed_name = window_label.clone();
             if !local_interactive.is_empty()
                 || !local_scrollable.is_empty()
                 || !local_informative.is_empty()
@@ -1518,6 +1626,17 @@ fn capture_inner(
                     children,
                 });
             }
+
+            narrowed_windows.push((win.handle, narrowed_name));
+            narrowed_covered.extend(
+                local_interactive
+                    .iter()
+                    .zip(&interactive_covered)
+                    .chain(local_scrollable.iter().zip(&scrollable_covered))
+                    .chain(local_informative.iter().zip(&informative_covered))
+                    .filter(|(_, covered)| **covered)
+                    .map(|(node, _)| node.element_id),
+            );
 
             interactive_nodes.extend(local_interactive);
             annotation_skips.extend(interactive_covered);
@@ -1624,6 +1743,7 @@ fn capture_inner(
     }
     let image_ms = image_start.elapsed().as_secs_f64() * 1000.0;
 
+    let narrowing = Narrowing::from_params(params)?;
     // --- Response text assembly ---
     // `WaitFor` polls this several times a second and reads only the node
     // lists and window titles, never the rendered text. Building the tables,
@@ -1646,6 +1766,43 @@ fn capture_inner(
                 .map(|w| w.title.clone())
                 .chain(foreground.as_ref().map(|w| w.title.clone()))
                 .collect(),
+        });
+    }
+
+    if let Some(narrowing) = narrowing {
+        let elements: Vec<_> = interactive_nodes
+            .iter()
+            .chain(&scrollable_nodes)
+            .chain(&informative_nodes)
+            .map(|node| (node, narrowed_covered.contains(&node.element_id)))
+            .collect();
+        let mut text = narrowing.render(&narrowed_windows, &elements);
+        if uia_truncated {
+            text += &format!(
+                "\nUI Tree Scan: truncated at timeout_ms={}",
+                scan_options.timeout.as_millis()
+            );
+        }
+        if !blocked_windows.is_empty() {
+            blocked_windows.sort();
+            blocked_windows.dedup();
+            text += &format!(
+                "\nElevated windows (not readable): {}",
+                blocked_windows.join(", ")
+            );
+        }
+        return Ok(SnapshotResult {
+            generation,
+            text,
+            png_bytes,
+            interactive_nodes,
+            scrollable_nodes,
+            informative_nodes,
+            value_text,
+            dom_found,
+            dom_scroll_percent,
+            focused_window_title: foreground.as_ref().map(|w| w.title.clone()),
+            window_titles: table_windows.iter().map(|w| w.title.clone()).collect(),
         });
     }
 
@@ -1809,6 +1966,48 @@ mod tests {
             bounding_box: (center.0, center.1, center.0 + 1, center.1 + 1),
             has_focus: false,
         }
+    }
+
+    #[test]
+    fn narrowing_keeps_only_matching_elements() {
+        let mut equals = named_node("Equals", "button", (1, 2));
+        equals.element_id = 7;
+        equals.automation_id = "equalButton".to_string();
+        let result = named_node("Display is 0", "text", (3, 4));
+        let narrowing = Narrowing::from_params(&SnapshotParams {
+            find: Some("EQUALbutton".to_string()),
+            role: Some("Button".to_string()),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            narrowing.render(
+                &[(0, "Calc".to_string())],
+                &[(&equals, true), (&result, false)]
+            ),
+            "Matches: 1
+window \"Calc\"
+  id=7 button \"Equals\" #equalButton (1,2) [covered]"
+        );
+    }
+
+    #[test]
+    fn a_summary_counts_control_types() {
+        let one = named_node("1", "button", (1, 1));
+        let two = named_node("2", "button", (2, 2));
+        let narrowing = Narrowing::from_params(&SnapshotParams {
+            summary: Some(BoolOrString::Bool(true)),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            narrowing.render(&[(0, "Calc".to_string())], &[(&one, false), (&two, false)]),
+            "Matches: 2
+window \"Calc\"
+  button: 2"
+        );
     }
 
     #[test]

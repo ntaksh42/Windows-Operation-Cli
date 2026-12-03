@@ -270,6 +270,9 @@ pub fn screenshot(params: &ScreenshotParams) -> Result<ScreenshotOutput, String>
         width_reference_line: params.width_reference_line,
         height_reference_line: params.height_reference_line,
         display: params.display.clone(),
+        find: None,
+        role: None,
+        summary: None,
     })?;
     Ok(ScreenshotOutput {
         text: result.text,

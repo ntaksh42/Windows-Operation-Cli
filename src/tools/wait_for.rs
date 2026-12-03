@@ -277,6 +277,9 @@ pub fn wait_for(params: WaitForParams) -> Result<String, String> {
         width_reference_line: None,
         height_reference_line: None,
         display: None,
+        find: None,
+        role: None,
+        summary: None,
     };
 
     let started = Instant::now();
