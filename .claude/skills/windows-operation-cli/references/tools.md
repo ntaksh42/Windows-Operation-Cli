@@ -2,6 +2,10 @@
 
 Distilled from `src/server.rs` and `docs/SPEC.md`. Parameters marked `?` are optional.
 
+`headed: bool` (default false) is a parameter of InvokeElement, Click, Type, Scroll, Move, Shortcut, MultiSelect, MultiEdit and App. It lets that one call use the mouse and keyboard and bring windows to the front. `WINDOWS_MCP_BACKGROUND=1` and a locked session refuse it.
+
+`label` takes an element id printed by the latest Snapshot.
+
 ## Contents
 
 - [Observation: Screenshot, Record, Snapshot, DisplayInventory, CursorPosition, CaretInfo](#observation)
@@ -76,8 +80,11 @@ UI accessibility tree with element ids and semantic actions.
 | use_annotation | bool | true | number badges on the vision image |
 | display | [int]? | null | |
 | width_reference_line / height_reference_line | int? | null | |
+| summary | bool | false | only element counts per window and control type |
+| find | string? | null | only elements with this text in their name or automation id |
+| role | string? | null | only elements of this control type, such as `button`; combines with `find` |
 
-UI Tree lines look like `(x,y) controltype "name" [action: click]` with element ids. Ids are generation-scoped: a new Snapshot invalidates all previous ids. A stale `element_id` is rejected with an error, but a stale `label` is not detected — it silently indexes into the newest element list (see Click).
+UI Tree lines look like `(x,y) controltype "name" [action: click]` with element ids. Ids are generation-scoped: a new Snapshot invalidates all previous ids. A stale id is rejected with an error, both as `element_id` and as `label`. So is one whose window closed, even when another application was given the same window handle.
 
 ### DisplayInventory
 
@@ -101,20 +108,38 @@ Errors (not empty results) when the focused element does not support TextPattern
 |---|---|---|---|
 | element_id | uint64? | null | from the most recent Snapshot only; one of element_id/element_ids required |
 | element_ids | [uint64]? | null | several ids invoked in order, after element_id; stops at the first failure and reports what ran |
-| fallback_to_click | bool | false | allow validated coordinate click when no semantic action exists |
+| action | string | auto | auto / invoke / select / add_to_selection / toggle / check / uncheck / expand / collapse; the last four do nothing when the element is already so |
+| wait_for | string? | null | then wait until the application shows this text |
+| wait_for_gone | string? | null | then wait until it no longer does |
+| wait_timeout | float | 10.0 | seconds for both waits, up to 120 |
+| fallback_to_click | bool | false | allow validated coordinate click when no semantic action exists; needs `headed` |
 | report_text | bool | true | append the text (element names and input-field values) the element's window now shows that it did not show at the last Snapshot |
 
-Re-resolves each element by RuntimeId within its owning window and executes the first available UIA pattern: Invoke → SelectionItem.Select → Toggle → ExpandCollapse. Errors on stale ids, closed windows, or ambiguous matches. With `report_text`, the response ends with `Window text now showing: "72", ...` (up to 15 entries, polled for up to 0.4 s) or `Window text: no change since the last Snapshot.` — enough to verify a result without another Snapshot. Element ids stay valid afterwards.
+Finds each element again by RuntimeId within its window. When the application rebuilt its tree, the element is recognized by type, AutomationId and name, but only if it was the only one with those at the Snapshot and is now. `auto` executes the first available of Invoke → SelectionItem.Select → Toggle → ExpandCollapse. Errors on stale ids, closed windows, disabled controls, windows blocked by a dialog, and ambiguous matches. With `report_text`, the response ends with `Window text now showing: "72", ...` (up to 15 entries, polled for up to 0.4 s) or `Window text: no change since the last Snapshot.` — enough to verify a result without another Snapshot. Element ids stay valid afterwards.
+
+The result also comes as structured content:
+
+| field | meaning |
+|---|---|
+| outcome | `completed`; `stopped` at an element that failed; `wait_timed_out`; `refused` before anything was done |
+| elements[] | one per requested element, in order: `element_id`, `sent` (`yes` / `no` / `unknown`), `confirmed`, and when known `action` and `state` |
+| waits[] | `text`, `gone`, `met` |
+| opened_windows[] | titles |
+| message | the text of the response |
+
+`confirmed` is true when the state was read back, a window opened, or a wait was met by text that had not been there before. An error's text ends with the same `sent` and `confirmed` values, for clients that pass on only the text.
 
 ### Click
 
 | param | type | default | notes |
 |---|---|---|---|
 | loc | [x,y]? | null | one of loc/label required |
-| label | int? | null | element index from latest Snapshot; no staleness check — an old label silently targets whatever now holds that index |
-| button | left \| right \| middle | left | |
-| clicks | int | 1 | 0=hover, 1=single, 2=double, 3=triple |
-| modifier | string? | null | shift / ctrl / alt / win — held down for the whole click, released even on failure |
+| label | int? | null | element id from the latest Snapshot |
+| button | left \| right \| middle | left | other than left needs `headed` |
+| clicks | int | 1 | 0=hover, 1=single, 2=double, 3=triple; other than 1 needs `headed` |
+| modifier | string? | null | shift / ctrl / alt / win — held down for the whole click, released even on failure; needs `headed` |
+
+Without `headed`, the control at the point in the last Snapshot's windows is pressed through UI Automation, also when another window covers it. Text fields are refused: write into them with Type.
 
 ### Type
 
@@ -122,21 +147,23 @@ Re-resolves each element by RuntimeId within its owning window and executes the 
 |---|---|---|---|
 | text | string | required | |
 | loc / label | | one required | |
-| clear | bool | false | Ctrl+A then Backspace first |
-| caret_position | start \| idle \| end | idle | |
-| press_enter | bool | false | |
+| clear | bool | false | replace the content |
+| caret_position | start \| idle \| end | idle | without `headed`, start prepends and the others append |
+| press_enter | bool | false | needs `headed` |
 
-Text of 20+ UTF-8 bytes containing none of `\n`, `\t`, `\r` uses clipboard paste only when the clipboard has no non-text formats; otherwise it is sent per keystroke. The prior text is restored unless another application changed the clipboard. Partial paste delivery returns an error without resending; unverifiable delivery returns a warning. `\n` becomes Enter, `\t` becomes Tab.
+Without `headed`, the value is set and read back: `Field now holds "..."`, or `Input warning` when the field holds something else. Passwords are never read. A combo box picks the item with that text, or the error lists what it offers.
+
+With `headed`, the field is clicked and typed into, and `clear` is Ctrl+A then Backspace. If the click does not bring the keyboard to the clicked window, as when another program's floating button lies over the field, nothing is typed and the call fails; with an id, a part of the field that is not covered is clicked instead. Text of 20+ UTF-8 bytes containing none of `\n`, `\t`, `\r` uses clipboard paste only when the clipboard has no non-text formats; otherwise it is sent per keystroke. The prior text is restored unless another application changed the clipboard. Partial paste delivery returns an error without resending; unverifiable delivery returns a warning. `\n` becomes Enter, `\t` becomes Tab.
 
 ### Scroll
 
 | param | type | default | notes |
 |---|---|---|---|
-| loc / label | | optional | omitted = current cursor position |
+| loc / label | | one required | with `headed`, omitted = current cursor position |
 | type | vertical \| horizontal | vertical | |
 | direction | up \| down \| left \| right | down | must match type |
 | wheel_times | int | 1 | 1 wheel ≈ 3-5 lines |
-| modifier | string? | null | shift / ctrl / alt / win — e.g. ctrl+wheel to zoom |
+| modifier | string? | null | shift / ctrl / alt / win — e.g. ctrl+wheel to zoom; needs `headed` |
 
 `type` is the wire name for the axis parameter; send `type`, not `scroll_type`.
 
@@ -144,7 +171,7 @@ Text of 20+ UTF-8 bytes containing none of `\n`, `\t`, `\r` uses clipboard paste
 
 | param | type | default | notes |
 |---|---|---|---|
-| loc / label | | one required | destination |
+| loc / label | | one required | destination; the tool needs `headed` |
 | drag | bool | false | mouse-down → move → mouse-up |
 | from_loc | [x,y]? | null | drag start; drag=true only (omitted = current position) |
 | duration | float? | null | 0-10 s; drag=true only |
@@ -156,25 +183,27 @@ Passing from_loc/duration with drag=false is an error.
 | param | type | default | notes |
 |---|---|---|---|
 | locs | [[x,y],...]? | | at least one of locs/labels; may combine |
-| labels | [int,...]? | | |
-| press_ctrl | bool | true | true = Ctrl-click each; false = plain sequential clicks |
+| labels | [int,...]? | | element ids |
+| press_ctrl | bool | true | true = add to the selection; false = replace it |
 
 ### MultiEdit
 
 | param | type | default | notes |
 |---|---|---|---|
 | locs | [[x,y,text],...]? | | one of locs/labels |
-| labels | [[label,text],...]? | | |
+| labels | [[id,text],...]? | | |
 
 Applies Type with clear=true to each field in order.
 
-No target validation happens: each entry is typed at its coordinate whatever is there, and the call reports success even when the target holds no text field. Since `clear=true` sends Ctrl+A then Backspace first, a coordinate that has drifted since the Snapshot wipes whatever *does* have focus. Re-read coordinates from the latest Snapshot, and prefer `labels` over raw `locs`.
+Without `headed`, each field is written and read back as by Type.
+
+With `headed`, no target validation happens: each entry is typed at its coordinate whatever is there, and the call reports success even when the target holds no text field. Since `clear=true` sends Ctrl+A then Backspace first, a coordinate that has drifted since the Snapshot wipes whatever *does* have focus. Re-read coordinates from the latest Snapshot, and prefer `labels` over raw `locs`.
 
 ## Keyboard
 
 ### Shortcut
 
-`shortcut: string` — keys joined by `+`, e.g. `"ctrl+c"`, `"alt+tab"`, `"win+r"`, `"ctrl+shift+esc"`, `"win"`. Aliases: windows/command→win, option→alt, backspace, capslock, scrolllock.
+Needs `headed`. `shortcut: string` — keys joined by `+`, e.g. `"ctrl+c"`, `"alt+tab"`, `"win+r"`, `"ctrl+shift+esc"`, `"win"`. Aliases: windows/command→win, option→alt, backspace, capslock, scrolllock.
 
 ## Synchronization
 
@@ -186,9 +215,9 @@ No target validation happens: each entry is typed at its coordinate whatever is 
 
 | param | type | default | notes |
 |---|---|---|---|
-| condition | string | required | text_exists / active_window / element_exists / element_enabled / focused_element (aliases: text / window / element / enabled / focused) |
+| condition | string | required | text_exists / text_gone / active_window / element_exists / element_enabled / focused_element (aliases: text / gone / window / element / enabled / focused) |
 | text | string? | | target for text/element conditions (casefold substring) |
-| window_name | string? | | target for active_window |
+| window_name | string? | | the title for active_window; for the others, the window to look in, which need not be in front (default: the foreground window) |
 | timeout | float | 10.0 | 0 < timeout ≤ 120 |
 | interval | float | 0.25 | 0 < interval ≤ 5 |
 | use_dom | bool | false | |
@@ -208,9 +237,9 @@ Polls without screenshots; returns as soon as the condition holds. Timeout retur
 | cwd | string? | | launch_executable only; must be an existing dir |
 | window_loc | [x,y]? | | resize |
 | window_size | [w,h]? | | resize |
-| snapshot | bool | false | launch/resize/switch: append a foreground Snapshot (with element ids) to the response |
+| snapshot | bool | false | launch/resize/switch: append the window's Snapshot (with element ids) to the response |
 
-Mixing parameters across modes is an error. `launch` resolves the name via Start Menu apps and waits up to 10 s for the window. `launch_executable` returns JSON `{pid, executable, args, cwd}`.
+Mixing parameters across modes is an error. `launch` resolves the name via Start Menu apps and waits up to 10 s for the window, which opens behind the user's unless `headed`. `switch` needs `headed`. `launch_executable` returns JSON `{pid, executable, args, cwd}`.
 
 ## System
 

@@ -5,7 +5,8 @@ use serde::Deserialize;
 
 use crate::input_sim::{self, MouseButton};
 use crate::params::ListOrString;
-use crate::tools::support::resolve_point_required;
+use crate::semantic::{self, ElementAction, PointTarget};
+use crate::tools::support::{describe_node, resolve_node_required, resolve_point_required};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -37,7 +38,7 @@ impl ClickButton {
 pub struct ClickParams {
     /// Target coordinates `[x, y]`. Provide either `loc` or `label`.
     pub loc: Option<ListOrString<i32>>,
-    /// UI element label/id from the most recent Snapshot. Provide either
+    /// UI element id from the most recent Snapshot. Provide either
     /// `loc` or `label`.
     pub label: Option<i64>,
     /// Mouse button to use. Defaults to `left`.
@@ -51,13 +52,25 @@ pub struct ClickParams {
 
 /// Performs `clicks` clicks with `button` at the resolved location.
 pub fn click(params: ClickParams) -> Result<String, String> {
-    crate::background::ensure_input_allowed("Click")?;
-    let (x, y) = resolve_point_required(params.loc, params.label)?;
     let button = params.button.unwrap_or(ClickButton::Left);
     let clicks = params.clicks.unwrap_or(1);
     if !(0..=3).contains(&clicks) {
         return Err("clicks must be 0 (hover), 1 (single), 2 (double), or 3 (triple).".to_string());
     }
+    if crate::background::reason().is_some() {
+        if button != ClickButton::Left || clicks != 1 || params.modifier.is_some() {
+            crate::background::ensure_input_allowed("Click other than a plain single left click")?;
+        }
+        let node = resolve_node_required(params.loc, params.label, PointTarget::Action)?;
+        let performed = semantic::perform(&node, ElementAction::Auto)?;
+        return Ok(format!(
+            "Pressed {} through UI Automation ({}).{}",
+            describe_node(&node),
+            performed.action,
+            performed.describe()
+        ));
+    }
+    let (x, y) = resolve_point_required(params.loc, params.label)?;
 
     // Tell the human the desktop is being driven; concurrent manual input
     // steals focus and breaks the capture path.

@@ -2,6 +2,7 @@
 //! used by Click, Type, Scroll, Move, MultiSelect, and MultiEdit.
 
 use crate::params::ListOrString;
+use crate::semantic::{self, PointTarget};
 use crate::state;
 use crate::window;
 
@@ -18,6 +19,9 @@ fn point_inside_rect(x: i32, y: i32, bounds: (i32, i32, i32, i32)) -> bool {
 /// including `InvokeElement`'s coordinate fallback — that path used to build
 /// its own `loc` click and so skipped the occlusion check entirely.
 pub fn validate_element_point(node: &state::ElementNode) -> Result<(i32, i32), String> {
+    if !node.owner_is_same() {
+        return Err(crate::uia::OWNER_REPLACED.to_string());
+    }
     // A minimized window keeps reporting a rectangle — one parked off-screen
     // near (-32000, -32000) — and the element's saved center is parked with
     // it, so the bounds check below passes and the click goes nowhere. Ask
@@ -35,6 +39,9 @@ pub fn validate_element_point(node: &state::ElementNode) -> Result<(i32, i32), S
         return Err("Label owner window moved. Please call Snapshot again.".to_string());
     }
     if window::is_point_occluded(x, y, node.owner_handle) {
+        if let Some(point) = uncovered_point(node) {
+            return Ok(point);
+        }
         return Err(format!(
             "Element \"{}\" is covered by another window at ({x},{y}). Bring its window to the front (App switch) or call Snapshot again.",
             node.name
@@ -51,6 +58,26 @@ pub fn validate_element_point(node: &state::ElementNode) -> Result<(i32, i32), S
         ));
     }
     Ok((x, y))
+}
+
+/// Controls that do the same wherever they are clicked. A list item can hold
+/// other buttons, and a slider's position is its value.
+const CLICKABLE_ANYWHERE: &[&str] = &["edit", "button", "hyperlink", "checkbox", "radiobutton"];
+
+/// A point of `node` that a click reaches although its center is covered, as by
+/// another program's small floating button.
+fn uncovered_point(node: &state::ElementNode) -> Option<(i32, i32)> {
+    if !CLICKABLE_ANYWHERE.contains(&node.control_type.as_str()) {
+        return None;
+    }
+    let (left, _, right, _) = node.bounding_box;
+    let y = node.center.1;
+    [1, 3].into_iter().find_map(|quarter| {
+        let x = left + (right - left) * quarter / 4;
+        (!window::is_point_occluded(x, y, node.owner_handle)
+            && crate::uia::identify_point(node, x, y) == crate::uia::PointIdentity::Matches)
+            .then_some((x, y))
+    })
 }
 
 /// Resolves one `label` value to its Snapshot node.
@@ -128,6 +155,32 @@ pub fn resolve_point_required(
         return Err("Location must be a list of exactly 2 integers [x, y]".to_string());
     }
     Ok((v[0], v[1]))
+}
+
+/// Resolves a required `loc`/`label` pair to an element to act on through UI
+/// Automation, for background mode.
+pub(crate) fn resolve_node_required(
+    loc: Option<ListOrString<i32>>,
+    label: Option<i64>,
+    target: PointTarget,
+) -> Result<state::ElementNode, String> {
+    if let Some(label) = label {
+        return resolve_label_value(label);
+    }
+    match as_loc_vec(loc)?.as_deref() {
+        None => Err("Either loc or label must be provided.".to_string()),
+        Some([x, y]) => semantic::node_at_point(*x, *y, target),
+        Some(_) => Err("Location must be a list of exactly 2 integers [x, y]".to_string()),
+    }
+}
+
+/// Names an element in a message, with its id when it has one.
+pub(crate) fn describe_node(node: &state::ElementNode) -> String {
+    if node.element_id == 0 {
+        format!("{} {:?}", node.control_type, node.name)
+    } else {
+        format!("element {} ({:?})", node.element_id, node.name)
+    }
 }
 
 /// Resolves an optional `loc`/`label` pair. Returns `None` when neither is

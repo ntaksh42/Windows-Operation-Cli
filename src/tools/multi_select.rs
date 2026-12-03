@@ -9,7 +9,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL;
 
 use crate::input_sim::{self, MouseButton};
 use crate::params::{BoolOrString, ListOrString, opt_bool};
-use crate::tools::support::InputTarget;
+use crate::semantic::{self, ElementAction, PointTarget};
+use crate::state::SupportedAction;
+use crate::tools::support::{InputTarget, describe_node, resolve_label_value};
 
 const CTRL_KEY_WAIT: Duration = Duration::from_millis(50);
 
@@ -17,7 +19,7 @@ const CTRL_KEY_WAIT: Duration = Duration::from_millis(50);
 pub struct MultiSelectParams {
     /// Coordinates to click: `[[x, y], ...]`. Provide `locs` and/or `labels`.
     pub locs: Option<ListOrString<Vec<i32>>>,
-    /// UI element labels/ids from the most recent Snapshot. Provide `locs`
+    /// UI element ids from the most recent Snapshot. Provide `locs`
     /// and/or `labels`.
     pub labels: Option<ListOrString<i64>>,
     /// Hold Ctrl while clicking, for multi-selecting items. Defaults to
@@ -28,9 +30,11 @@ pub struct MultiSelectParams {
 /// Clicks each resolved coordinate (holding Ctrl if `press_ctrl`) and
 /// returns the confirmation message.
 pub fn multi_select(params: MultiSelectParams) -> Result<String, String> {
-    crate::background::ensure_input_allowed("MultiSelect")?;
     if params.locs.is_none() && params.labels.is_none() {
         return Err("Either locs or labels must be provided.".to_string());
+    }
+    if crate::background::reason().is_some() {
+        return multi_select_in_background(params);
     }
 
     let mut points: Vec<InputTarget> = Vec::new();
@@ -87,6 +91,56 @@ pub fn multi_select(params: MultiSelectParams) -> Result<String, String> {
     Ok(format!(
         "Multi-selected elements at:\n{}",
         elements.join("\n")
+    ))
+}
+
+/// Background-mode `MultiSelect`: selects each element through UI Automation,
+/// keeping what is already selected when `press_ctrl`. Elements without a
+/// selection, such as check boxes, get their own action.
+fn multi_select_in_background(params: MultiSelectParams) -> Result<String, String> {
+    let add = opt_bool(&params.press_ctrl, true)?;
+    let locs = params
+        .locs
+        .map(ListOrString::into_list)
+        .transpose()?
+        .unwrap_or_default();
+    let labels = params
+        .labels
+        .map(ListOrString::into_list)
+        .transpose()?
+        .unwrap_or_default();
+    let total = locs.len() + labels.len();
+    if total == 0 {
+        return Err("At least one loc or label must be provided.".to_string());
+    }
+    let nodes = locs
+        .into_iter()
+        .map(|loc| match loc.as_slice() {
+            [x, y] => semantic::node_at_point(*x, *y, PointTarget::Action),
+            _ => Err("Each loc must be a list of exactly 2 integers [x, y]".to_string()),
+        })
+        .chain(labels.into_iter().map(resolve_label_value))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("Completed 0 of {total} selections: {error}"))?;
+    let mut lines = Vec::with_capacity(total);
+    for (index, node) in nodes.iter().enumerate() {
+        let action = if !node
+            .supported_actions
+            .contains(&SupportedAction::SelectionItem)
+        {
+            ElementAction::Auto
+        } else if add {
+            ElementAction::AddToSelection
+        } else {
+            ElementAction::Select
+        };
+        let performed = semantic::perform(node, action)
+            .map_err(|error| format!("Completed {index} of {total} selections: {error}"))?;
+        lines.push(format!("{}.{}", describe_node(node), performed.describe()));
+    }
+    Ok(format!(
+        "Multi-selected (background mode):\n{}",
+        lines.join("\n")
     ))
 }
 

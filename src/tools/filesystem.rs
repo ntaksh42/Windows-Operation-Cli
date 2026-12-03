@@ -446,7 +446,7 @@ fn write_file(
 
 fn decode_text(bytes: &[u8], encoding: &'static encoding_rs::Encoding) -> String {
     if encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE {
-        let units = bytes.chunks_exact(2).map(|pair| {
+        let units = bytes.as_chunks::<2>().0.iter().map(|pair| {
             if encoding == encoding_rs::UTF_16LE {
                 u16::from_le_bytes([pair[0], pair[1]])
             } else {
@@ -468,7 +468,9 @@ fn decode_text_checked(
             return Err("Invalid UTF-16 byte length".to_string());
         }
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| {
                 if encoding == encoding_rs::UTF_16LE {
                     u16::from_le_bytes([pair[0], pair[1]])

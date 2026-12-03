@@ -547,7 +547,9 @@ mod tests {
         let encoded = build_encoded_command("Get-Location");
         let decoded_bytes = BASE64.decode(encoded).unwrap();
         let utf16: Vec<u16> = decoded_bytes
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         let decoded = String::from_utf16(&utf16).unwrap();

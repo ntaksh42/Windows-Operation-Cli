@@ -14,7 +14,10 @@ use std::time::Duration;
 
 use harness::{TestApp, desktop_lock, layout};
 
-use windows_operation_cli::tools::typing::{CaretPosition, type_at};
+use windows_operation_cli::params::BoolOrString;
+use windows_operation_cli::tools::snapshot::{SnapshotParams, snapshot};
+use windows_operation_cli::tools::typing::{CaretPosition, TypeParams, type_at, type_text};
+use windows_operation_cli::{state, window};
 
 const SETTLE: Duration = Duration::from_secs(8);
 
@@ -182,6 +185,102 @@ fn characters_special_to_sendkeys_are_literal() {
     type_into(&app, text, CaretPosition::Idle, true);
     assert!(
         app.wait_until(SETTLE, || app.edit_text() == text),
+        "the field holds {:?}",
+        app.edit_text()
+    );
+}
+
+/// Another process's window over the middle of the edit field, closed on drop.
+struct FloatingButton(std::process::Child);
+
+impl FloatingButton {
+    const SIZE: i32 = 34;
+
+    fn over(app: &TestApp) -> Self {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+
+        let (x, y) = app.center_of(layout::EDIT);
+        let mut child = Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/floating_button.ps1"
+            ))
+            .args([x - Self::SIZE / 2, y - Self::SIZE / 2, Self::SIZE].map(|n| n.to_string()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("failed to start the floating button");
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .expect("the floating button did not answer");
+        let button = Self(child);
+        assert!(
+            app.wait_until(SETTLE, || window::is_point_occluded(x, y, app.hwnd())),
+            "the floating button does not cover the field: {line:?}"
+        );
+        button
+    }
+}
+
+impl Drop for FloatingButton {
+    fn drop(&mut self) {
+        drop(self.0.stdin.take());
+        let _ = self.0.wait();
+    }
+}
+
+/// The click reaches the floating button, which leaves the keyboard where it
+/// was. Typing on would put the text into another window and report success.
+#[test]
+#[ignore = "requires an interactive Windows desktop session; run with --ignored"]
+fn a_click_that_another_program_takes_stops_the_typing() {
+    let _desktop = desktop_lock();
+    let Some(app) = app("Typing Covered Point") else {
+        return;
+    };
+    let _button = FloatingButton::over(&app);
+
+    let (x, y) = app.center_of(layout::EDIT);
+    let error = type_at(x, y, "lost", CaretPosition::Idle, true, false)
+        .expect_err("typing into a covered field must not report success");
+    assert!(error.contains("no text was typed"), "{error}");
+    assert_eq!(app.edit_text(), "");
+}
+
+/// With an id the field's extent is known, so a part that is not covered is
+/// clicked instead.
+#[test]
+#[ignore = "requires an interactive Windows desktop session; run with --ignored"]
+fn a_field_with_its_middle_covered_is_typed_into_by_id() {
+    let _desktop = desktop_lock();
+    let Some(app) = app("Typing Covered Field") else {
+        return;
+    };
+    let _button = FloatingButton::over(&app);
+    snapshot(&SnapshotParams::default()).expect("Snapshot failed");
+    let (_, y) = app.center_of(layout::EDIT);
+    let field = state::current_state()
+        .expect("Snapshot did not publish desktop state")
+        .interactive_nodes
+        .iter()
+        .find(|node| node.control_type == "edit" && (node.center.1 - y).abs() < 5)
+        .expect("the field was not captured")
+        .element_id;
+
+    type_text(TypeParams {
+        text: "typed beside it".to_string(),
+        loc: None,
+        label: Some(field as i64),
+        clear: Some(BoolOrString::Bool(true)),
+        caret_position: None,
+        press_enter: None,
+    })
+    .expect("typing failed");
+    assert!(
+        app.wait_until(SETTLE, || app.edit_text() == "typed beside it"),
         "the field holds {:?}",
         app.edit_text()
     );

@@ -20,14 +20,16 @@ const DEFAULT_INTERVAL: f64 = 0.25;
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct WaitForParams {
     #[schemars(
-        description = "Condition to wait for: text_exists, active_window, element_exists, element_enabled, or focused_element (aliases: text, window, element, enabled, focused)."
+        description = "Condition to wait for: text_exists, text_gone, active_window, element_exists, element_enabled, or focused_element (aliases: text, gone, window, element, enabled, focused)."
     )]
     pub condition: String,
     #[schemars(
-        description = "Text to match (casefold substring). Required for text_exists/element_exists/element_enabled; optional for active_window/focused_element."
+        description = "Text to match (casefold substring). Required for text_exists/text_gone/element_exists/element_enabled; optional for active_window/focused_element."
     )]
     pub text: Option<String>,
-    #[schemars(description = "Window title to match for the active_window condition.")]
+    #[schemars(
+        description = "For active_window, the title to wait for. For the other conditions, the window to look in (fuzzy title), which need not be in front; without it they look at the foreground window."
+    )]
     pub window_name: Option<String>,
     #[schemars(description = "Maximum seconds to wait (0 < timeout <= 120). Defaults to 10.")]
     pub timeout: Option<f64>,
@@ -43,6 +45,7 @@ pub struct WaitForParams {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Condition {
     TextExists,
+    TextGone,
     ActiveWindow,
     ElementExists,
     ElementEnabled,
@@ -55,18 +58,117 @@ fn normalize_condition(raw: &str) -> Result<Condition, String> {
     let normalized = raw.trim().to_ascii_lowercase().replace('-', "_");
     match normalized.as_str() {
         "text_exists" | "text" => Ok(Condition::TextExists),
+        "text_gone" | "gone" => Ok(Condition::TextGone),
         "active_window" | "window" => Ok(Condition::ActiveWindow),
         "element_exists" | "element" => Ok(Condition::ElementExists),
         "element_enabled" | "enabled" => Ok(Condition::ElementEnabled),
         "focused_element" | "focused" => Ok(Condition::FocusedElement),
         other => Err(format!(
-            "Unknown condition '{other}'. Expected one of: text_exists, active_window, element_exists, element_enabled, focused_element."
+            "Unknown condition '{other}'. Expected one of: text_exists, text_gone, active_window, element_exists, element_enabled, focused_element."
         )),
     }
 }
 
 fn casefold_contains(haystack: &str, needle: &str) -> bool {
     haystack.to_lowercase().contains(&needle.to_lowercase())
+}
+
+/// Where a captured window shows `needle`: in an element's name or a field's
+/// value.
+fn shown_text(result: &snapshot::SnapshotResult, needle: &str) -> Option<String> {
+    let name = result
+        .interactive_nodes
+        .iter()
+        .chain(&result.scrollable_nodes)
+        .chain(&result.informative_nodes)
+        .find(|node| casefold_contains(&node.name, needle))
+        .map(|node| format!("text '{needle}' found in element '{}'", node.name));
+    name.or_else(|| {
+        result
+            .value_text
+            .iter()
+            .any(|(_, value)| casefold_contains(value, needle))
+            .then(|| format!("text '{needle}' found in a field"))
+    })
+}
+
+/// A wait that ended well.
+pub(crate) struct Met {
+    pub message: String,
+    /// The capture that showed it, when it is a complete one of the window
+    /// acted on.
+    pub read: Option<snapshot::SnapshotResult>,
+}
+
+/// Waits for an application to show `text`, or with `gone` to stop showing it,
+/// after a tool acted on its window `owner`.
+pub(crate) fn application_text(
+    owner: isize,
+    pid: u32,
+    text: &str,
+    gone: bool,
+    deadline: Instant,
+) -> Result<Met, String> {
+    let started = Instant::now();
+    loop {
+        crate::foreground::FrontGuard::keep_watching(pid);
+        // The window acted on may have closed and left the result in another.
+        let target = if crate::window::exists(owner) {
+            Some(owner)
+        } else {
+            crate::window::titled_windows_of(pid)
+                .first()
+                .map(|window| window.handle)
+        };
+        let capture = target.map(snapshot::capture_window_for_polling);
+        let (satisfied, read) = match capture {
+            None => (gone, None),
+            Some(Err(_)) => (false, None),
+            Some(Ok(result)) if gone => (
+                result.complete && shown_text(&result, text).is_none(),
+                Some(result),
+            ),
+            Some(Ok(result)) if shown_text(&result, text).is_some() => (true, Some(result)),
+            // Another window's title says nothing about when this one is done.
+            Some(Ok(_)) => (
+                crate::window::titled_windows_of(pid)
+                    .iter()
+                    .any(|window| casefold_contains(&window.title, text)),
+                None,
+            ),
+        };
+        let elapsed = started.elapsed().as_secs_f64();
+        if satisfied {
+            return Ok(Met {
+                message: if gone {
+                    format!("{text:?} was gone after {elapsed:.2}s.")
+                } else {
+                    format!("{text:?} appeared after {elapsed:.2}s.")
+                },
+                read: read.filter(|read| read.complete && target == Some(owner)),
+            });
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(if gone {
+                format!("{text:?} was still shown after {elapsed:.1}s.")
+            } else {
+                format!("{text:?} did not appear within {elapsed:.1}s.")
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100).min(remaining));
+    }
+}
+
+/// The longest wait asked for, or the default.
+pub(crate) fn validate_timeout(timeout: Option<f64>) -> Result<Duration, String> {
+    let timeout = timeout.unwrap_or(DEFAULT_TIMEOUT);
+    if !(timeout > MIN_TIMEOUT && timeout <= MAX_TIMEOUT) {
+        return Err(format!(
+            "timeout must be between {MIN_TIMEOUT} (exclusive) and {MAX_TIMEOUT} seconds, got {timeout}"
+        ));
+    }
+    Ok(Duration::from_secs_f64(timeout))
 }
 
 /// Evaluates `condition` against one poll of `snapshot`. Returns `Some(detail)`
@@ -79,27 +181,29 @@ fn evaluate_condition(
     match condition {
         Condition::TextExists => {
             let needle = params.text.as_deref().unwrap_or("");
+            // With a window named, the others' titles are not what is waited for.
+            let titles = if params.window_name.is_some() {
+                &[]
+            } else {
+                result.window_titles.as_slice()
+            };
             if let Some(title) = result.focused_window_title.as_deref()
+                && params.window_name.is_none()
                 && casefold_contains(title, needle)
             {
                 return Some(format!("text '{needle}' found in focused window '{title}'"));
             }
-            for title in &result.window_titles {
-                if casefold_contains(title, needle) {
-                    return Some(format!("text '{needle}' found in window '{title}'"));
-                }
-            }
-            for node in result
-                .interactive_nodes
+            titles
                 .iter()
-                .chain(result.scrollable_nodes.iter())
-                .chain(result.informative_nodes.iter())
-            {
-                if casefold_contains(&node.name, needle) {
-                    return Some(format!("text '{needle}' found in element '{}'", node.name));
-                }
-            }
-            None
+                .find(|title| casefold_contains(title, needle))
+                .map(|title| format!("text '{needle}' found in window '{title}'"))
+                .or_else(|| shown_text(result, needle))
+        }
+        // Text that was not read may still be there.
+        Condition::TextGone => {
+            let needle = params.text.as_deref().unwrap_or("");
+            (result.complete && shown_text(result, needle).is_none())
+                .then(|| format!("text '{needle}' is no longer shown"))
         }
         Condition::ActiveWindow => {
             let needle = params
@@ -146,7 +250,22 @@ fn evaluate_condition(
 }
 
 fn timeout_hint(condition: Condition, params: &WaitForParams) -> String {
+    let hint = unmet(condition, params);
+    if condition != Condition::ActiveWindow
+        && params.window_name.is_none()
+        && crate::background::reason().is_some()
+    {
+        return format!("{hint} in the foreground window; pass window_name to look in another one");
+    }
+    hint
+}
+
+fn unmet(condition: Condition, params: &WaitForParams) -> String {
     match condition {
+        Condition::TextGone => format!(
+            "text '{}' is still shown, or the window could not be read completely",
+            params.text.as_deref().unwrap_or("")
+        ),
         Condition::TextExists => {
             format!("text '{}' not found", params.text.as_deref().unwrap_or(""))
         }
@@ -233,12 +352,7 @@ pub fn wait_for(params: WaitForParams) -> Result<String, String> {
 
     let condition = normalize_condition(&params.condition)?;
 
-    let timeout = params.timeout.unwrap_or(DEFAULT_TIMEOUT);
-    if !(timeout > MIN_TIMEOUT && timeout <= MAX_TIMEOUT) {
-        return Err(format!(
-            "timeout must be between {MIN_TIMEOUT} (exclusive) and {MAX_TIMEOUT} seconds, got {timeout}"
-        ));
-    }
+    let timeout = validate_timeout(params.timeout)?.as_secs_f64();
     let interval = params.interval.unwrap_or(DEFAULT_INTERVAL);
     if !(interval > MIN_INTERVAL && interval <= MAX_INTERVAL) {
         return Err(format!(
@@ -248,7 +362,10 @@ pub fn wait_for(params: WaitForParams) -> Result<String, String> {
 
     let text_required = matches!(
         condition,
-        Condition::TextExists | Condition::ElementExists | Condition::ElementEnabled
+        Condition::TextExists
+            | Condition::TextGone
+            | Condition::ElementExists
+            | Condition::ElementEnabled
     );
     if text_required && params.text.as_deref().unwrap_or("").is_empty() {
         return Err(format!(
@@ -266,9 +383,10 @@ pub fn wait_for(params: WaitForParams) -> Result<String, String> {
         return wait_for_active_window(&params, timeout, interval);
     }
 
+    let window_name = params.window_name.as_ref();
     let mut snapshot_params = SnapshotParams {
         scope: None,
-        window: None,
+        window: window_name.filter(|name| !name.is_empty()).cloned(),
         timeout_ms: Some(100),
         use_vision: Some(BoolOrString::Bool(false)),
         use_dom: Some(BoolOrString::Bool(use_dom)),
@@ -277,6 +395,9 @@ pub fn wait_for(params: WaitForParams) -> Result<String, String> {
         width_reference_line: None,
         height_reference_line: None,
         display: None,
+        find: None,
+        role: None,
+        summary: None,
     };
 
     let started = Instant::now();
@@ -293,8 +414,17 @@ pub fn wait_for(params: WaitForParams) -> Result<String, String> {
             ));
         };
         snapshot_params.timeout_ms = Some(snapshot_timeout_ms);
-        if let Ok(result) = snapshot::capture_for_polling(&snapshot_params) {
-            let matched = evaluate_condition(condition, &params, &result);
+        let matched = match snapshot::capture_for_polling(&snapshot_params) {
+            Ok(result) => evaluate_condition(condition, &params, &result),
+            // Nothing is shown by a window that closed.
+            Err(error)
+                if condition == Condition::TextGone && error.starts_with("Window not found") =>
+            {
+                Some("the window is closed".to_string())
+            }
+            Err(_) => None,
+        };
+        {
             if let Some(detail) = matched {
                 let elapsed = started.elapsed().as_secs_f64();
                 return Ok(format!(

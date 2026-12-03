@@ -17,7 +17,7 @@ use rmcp::schemars;
 use serde::Deserialize;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{
-    IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition,
+    IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, UIA_E_TIMEOUT,
 };
 
 use crate::params::{BoolOrString, ListOrString, opt_bool};
@@ -260,6 +260,18 @@ pub struct SnapshotParams {
         description = "Zero-based active display indices to restrict the capture to; omit for the full virtual desktop."
     )]
     pub display: Option<ListOrString<i32>>,
+    #[schemars(
+        description = "Return only elements whose name or automation id contains this text (case-insensitive), instead of the full report. Ids work with InvokeElement as usual."
+    )]
+    pub find: Option<String>,
+    #[schemars(
+        description = "Return only elements of this control type, such as button or edit (case-insensitive), instead of the full report. Combines with find."
+    )]
+    pub role: Option<String>,
+    #[schemars(
+        description = "Return only element counts per window and control type, as a cheap first look before narrowing with find or role. Defaults to false."
+    )]
+    pub summary: Option<BoolOrString>,
 }
 
 /// Text + optional PNG bytes making up a successful `Snapshot` response.
@@ -280,10 +292,14 @@ pub struct SnapshotResult {
     /// Non-empty `ValuePattern` values, as `(owner window, value)` in document
     /// order: what input fields hold, for reporting what an action changed.
     pub value_text: Vec<(isize, String)>,
+    pub use_dom: bool,
     pub dom_found: bool,
     pub dom_scroll_percent: f64,
     pub focused_window_title: Option<String>,
     pub window_titles: Vec<String>,
+    /// Every window that was to be scanned was read to the end, so what is not
+    /// listed is not there.
+    pub complete: bool,
 }
 
 impl SnapshotResult {
@@ -294,6 +310,7 @@ impl SnapshotResult {
             scrollable_nodes: self.scrollable_nodes.clone(),
             informative_nodes: self.informative_nodes.clone(),
             value_text: self.value_text.clone(),
+            use_dom: self.use_dom,
         }
     }
 }
@@ -349,16 +366,28 @@ struct WindowTree {
     children: Vec<String>,
 }
 
-/// Runs `uia::walk_window` with up to 3 retries and exponential backoff
-/// (0.5s, 1s, 2s — docs/SPEC.md "Snapshot 性能設計"). Returns `None` if the
-/// window never succeeds, matching the Python reference's
-/// `failed_handles`: that window silently contributes nothing.
+/// The element Chromium puts around a page. It stays when the page is hidden.
+const CHROMIUM_PAGE_HOST: &str = "Chrome Legacy Window";
+
+/// What became of one window's walk.
 #[allow(clippy::large_enum_variant)] // short-lived result; avoid an allocation on each window walk
 enum WalkWindowResult {
     Success((uia::RawElement, Vec<uia::RawElement>)),
-    Failed,
+    /// The provider answered with an error, every time it was asked.
+    Failed(String),
+    /// The window's thread is not taking messages. A walk would only wait for
+    /// its timeout.
+    Unresponsive,
     DeadlineExceeded,
 }
+
+/// Least time one window's walk is allowed when a capture is about a single
+/// application. A slow provider's complete tree late beats none: it is
+/// reported as an overrun instead of being cut off.
+const SINGLE_WINDOW_GRACE: Duration = Duration::from_secs(15);
+
+/// Least time a window gets to answer a message before it counts as hung.
+const MIN_RESPONSE_WAIT: Duration = Duration::from_millis(300);
 
 /// How long to keep re-enumerating while the foreground window is missing
 /// from the scan list, and how long to wait between attempts.
@@ -432,6 +461,7 @@ impl Walker {
         &self,
         (handle, browser): (isize, bool),
         deadline: Instant,
+        grace: Duration,
         max_retries: u32,
     ) -> (WalkWindowResult, bool) {
         let (condition, cache_request) = match &self.dom {
@@ -444,6 +474,7 @@ impl Walker {
             condition,
             HWND(handle as *mut _),
             deadline,
+            grace,
             max_retries,
         );
         (result, Instant::now() > deadline)
@@ -466,6 +497,7 @@ fn walk_scan_targets(
     use_dom: bool,
     collect_text: bool,
     deadline: Instant,
+    grace: Duration,
     max_retries: u32,
 ) -> Result<Vec<(WalkWindowResult, bool)>, String> {
     let threads = std::thread::available_parallelism()
@@ -481,7 +513,7 @@ fn walk_scan_targets(
         let walker = Walker::new(use_dom, collect_text)?;
         return Ok(targets
             .into_iter()
-            .map(|target| walker.walk(target, deadline, max_retries))
+            .map(|target| walker.walk(target, deadline, grace, max_retries))
             .collect());
     }
 
@@ -499,7 +531,7 @@ fn walk_scan_targets(
                         let Some(&target) = targets.get(index) else {
                             return Ok(());
                         };
-                        let walked = walker.walk(target, deadline, max_retries);
+                        let walked = walker.walk(target, deadline, grace, max_retries);
                         *results[index]
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner) = Some(walked);
@@ -526,7 +558,10 @@ fn walk_scan_targets(
         .map(|slot| {
             slot.into_inner()
                 .unwrap_or_else(PoisonError::into_inner)
-                .unwrap_or((WalkWindowResult::Failed, false))
+                .unwrap_or_else(|| {
+                    let error = "its reader stopped".to_string();
+                    (WalkWindowResult::Failed(error), false)
+                })
         })
         .collect())
 }
@@ -538,44 +573,66 @@ fn bounded_retry_delay(now: Instant, deadline: Instant, requested: Duration) -> 
         .map(|remaining| remaining.min(requested))
 }
 
+/// Runs `uia::walk_window` with up to `max_retries` retries and exponential
+/// backoff (0.5s, 1s, 2s — docs/SPEC.md "Snapshot 性能設計").
 fn walk_window_with_retry(
     automation: &IUIAutomation,
     cache_request: &IUIAutomationCacheRequest,
     condition: &IUIAutomationCondition,
     hwnd: HWND,
     deadline: Instant,
+    grace: Duration,
     max_retries: u32,
 ) -> WalkWindowResult {
-    for attempt in 0..=max_retries {
+    let mut attempt = 0;
+    let mut last_error = None;
+    loop {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return WalkWindowResult::DeadlineExceeded;
+            return last_error.map_or(WalkWindowResult::DeadlineExceeded, WalkWindowResult::Failed);
         };
-        // UIA providers run out-of-process. Bound the next provider transaction
-        // to the remaining Snapshot budget instead of allowing its default
-        // timeout to overrun `timeout_ms`.
-        let timeout_ms = remaining.as_millis().clamp(1, u32::MAX as u128) as u32;
-        let _ = uia::set_transaction_timeout(automation, timeout_ms);
-        match uia::walk_window(automation, cache_request, condition, hwnd) {
-            Ok(result) => return WalkWindowResult::Success(result),
-            Err(_) if attempt < max_retries => {
-                let Some(delay) = bounded_retry_delay(
-                    Instant::now(),
-                    deadline,
-                    Duration::from_millis(500 * (1u64 << attempt)),
-                ) else {
-                    return WalkWindowResult::DeadlineExceeded;
-                };
-                std::thread::sleep(delay);
-            }
-            Err(_) => return WalkWindowResult::Failed,
+        if !window::is_responding(hwnd.0 as isize, remaining.max(MIN_RESPONSE_WAIT)) {
+            return WalkWindowResult::Unresponsive;
         }
+        let _ = uia::set_transaction_timeout(automation, remaining.max(grace));
+        let error = match uia::walk_window(automation, cache_request, condition, hwnd) {
+            Ok(result) => return WalkWindowResult::Success(result),
+            Err(error) => error,
+        };
+        if error.code().0 as u32 == UIA_E_TIMEOUT {
+            // Beyond the grace a longer timeout_ms would not help either.
+            return if grace.is_zero() {
+                WalkWindowResult::DeadlineExceeded
+            } else {
+                WalkWindowResult::Failed("it does not answer UI Automation".to_string())
+            };
+        }
+        let delay = bounded_retry_delay(
+            Instant::now(),
+            deadline,
+            Duration::from_millis(500 * (1u64 << attempt)),
+        );
+        match delay {
+            Some(delay) if attempt < max_retries => std::thread::sleep(delay),
+            _ => return WalkWindowResult::Failed(error.message()),
+        }
+        last_error = Some(error.message());
+        attempt += 1;
     }
-    WalkWindowResult::Failed
 }
 
 /// The action verb for a control behind another window: InvokeElement's
 /// patterns still reach it, a coordinate click would hit the window in front.
 const COVERED_ACTION: &str = "covered by another window";
+
+/// What to print as an element's action. Being covered only matters to a tool
+/// that clicks, which background mode does not.
+fn action_verb(covered: bool, verb: &'static str, clicks_land: bool) -> &'static str {
+    if covered && clicks_land {
+        COVERED_ACTION
+    } else {
+        verb
+    }
+}
 
 /// Whether a click at `node`'s center would land on a different window.
 ///
@@ -612,6 +669,25 @@ fn display_name(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Longest field value printed on an element line.
+const MAX_SHOWN_VALUE_CHARS: usize = 60;
+
+/// What a control is set to and holds, as a suffix for its line.
+fn setting(node: &state::ElementNode) -> String {
+    let mut text = String::new();
+    if !node.states.is_empty() {
+        text += &format!(", state={}", node.states.join("+"));
+    }
+    let value = display_name(&node.value);
+    // Many controls repeat their name as their value.
+    if !value.is_empty() && value != display_name(&node.name) {
+        let shown: String = value.chars().take(MAX_SHOWN_VALUE_CHARS).collect();
+        let more = if shown.len() < value.len() { "…" } else { "" };
+        text += &format!(", value=\"{shown}{more}\"");
+    }
+    text
+}
+
 fn format_tree_line(node: &state::ElementNode, action: &str) -> String {
     let actions = node
         .supported_actions
@@ -633,6 +709,7 @@ fn format_tree_line(node: &state::ElementNode, action: &str) -> String {
     } else {
         String::new()
     };
+    let identity = format!("{identity}{}", setting(node));
     format!(
         "({},{}) {} \"{}\"  [id={}, parent={}, actions={}{identity}, action: {action}]",
         node.center.0,
@@ -713,6 +790,98 @@ fn dedupe_stacked_nodes(nodes: &mut Vec<state::ElementNode>) {
     });
 }
 
+/// The short report `find`, `role` and `summary` return instead of the desktop
+/// tables and the full tree. Every element line costs the caller reading, so it
+/// carries only what choosing an id needs.
+struct Narrowing {
+    find: Option<String>,
+    role: Option<String>,
+    summary: bool,
+}
+
+impl Narrowing {
+    fn from_params(params: &SnapshotParams) -> Result<Option<Self>, String> {
+        let summary = opt_bool(&params.summary, false)?;
+        let lowered = |value: &Option<String>| value.as_ref().map(|v| v.to_lowercase());
+        let (find, role) = (lowered(&params.find), lowered(&params.role));
+        Ok(
+            (summary || find.is_some() || role.is_some()).then_some(Self {
+                find,
+                role,
+                summary,
+            }),
+        )
+    }
+
+    fn matches(&self, node: &state::ElementNode) -> bool {
+        self.role
+            .as_ref()
+            .is_none_or(|role| node.control_type.to_lowercase() == *role)
+            && self.find.as_ref().is_none_or(|text| {
+                node.name.to_lowercase().contains(text)
+                    || node.automation_id.to_lowercase().contains(text)
+            })
+    }
+
+    /// `elements` pairs each node with whether another window covers it, and
+    /// `windows` names the owner handles. Text has no id: it cannot be acted on.
+    fn render(
+        &self,
+        windows: &[(isize, String)],
+        elements: &[(&state::ElementNode, bool)],
+    ) -> String {
+        let matched: Vec<_> = elements
+            .iter()
+            .filter(|(node, _)| self.matches(node))
+            .collect();
+        let mut lines = vec![format!("Matches: {}", matched.len())];
+        for (handle, name) in windows {
+            let owned: Vec<_> = matched
+                .iter()
+                .filter(|(node, _)| node.owner_handle == *handle)
+                .collect();
+            if owned.is_empty() {
+                continue;
+            }
+            lines.push(format!("window \"{name}\""));
+            if self.summary {
+                let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+                for (node, _) in &owned {
+                    *counts.entry(node.control_type.as_str()).or_default() += 1;
+                }
+                lines.extend(
+                    counts
+                        .iter()
+                        .map(|(control_type, count)| format!("  {control_type}: {count}")),
+                );
+                continue;
+            }
+            lines.extend(owned.iter().map(|(node, covered)| {
+                let identity = if node.automation_id.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" #{}", node.automation_id)
+                };
+                let covered = if *covered { " [covered]" } else { "" };
+                let id = if node.informative {
+                    String::new()
+                } else {
+                    format!("id={} ", node.element_id)
+                };
+                let identity = format!("{identity}{}", setting(node));
+                format!(
+                    "  {id}{} \"{}\"{identity} ({},{}){covered}",
+                    node.control_type,
+                    display_name(&node.name),
+                    node.center.0,
+                    node.center.1
+                )
+            }));
+        }
+        lines.join("\n")
+    }
+}
+
 fn format_informative_line(node: &state::ElementNode) -> String {
     format!(
         "({},{}) {} \"{}\"",
@@ -721,6 +890,31 @@ fn format_informative_line(node: &state::ElementNode) -> String {
         node.control_type,
         display_name(&node.name)
     )
+}
+
+/// For each element, whether no other of its window has the same type,
+/// automation id and name — which is what lets it be recognized again after
+/// the application rebuilt its tree.
+fn unique_identities(elements: &[uia::RawElement]) -> Vec<bool> {
+    let identity =
+        |el: &uia::RawElement| (el.control_type, el.automation_id.clone(), el.name.clone());
+    let mut counts = std::collections::HashMap::<_, usize>::new();
+    for element in elements {
+        *counts.entry(identity(element)).or_default() += 1;
+    }
+    elements
+        .iter()
+        .map(|element| counts[&identity(element)] == 1)
+        .collect()
+}
+
+/// A window's name for a message.
+fn window_name(win: &window::SnapshotWindow) -> String {
+    if win.title.is_empty() {
+        win.class_name.clone()
+    } else {
+        win.title.clone()
+    }
 }
 
 fn raw_to_node(
@@ -748,6 +942,9 @@ fn raw_to_node(
         center: element_center(el, (left, top, right, bottom)),
         bounding_box: (left, top, right, bottom),
         has_focus: el.has_keyboard_focus,
+        states: el.states.clone(),
+        value: el.value.clone(),
+        ..Default::default()
     })
 }
 
@@ -1105,6 +1302,11 @@ pub fn validate_params(params: &SnapshotParams) -> Result<(), String> {
     ScanOptions::resolve(params.scope, params.window.clone(), params.timeout_ms)?;
     opt_bool(&params.use_vision, false)?;
     opt_bool(&params.use_annotation, true)?;
+    let narrowed =
+        opt_bool(&params.summary, false)? || params.find.is_some() || params.role.is_some();
+    if narrowed && !opt_bool(&params.use_ui_tree, true)? {
+        return Err("find, role and summary require use_ui_tree=true".to_string());
+    }
     let use_dom = opt_bool(&params.use_dom, false)?;
     let use_ui_tree = opt_bool(&params.use_ui_tree, true)?;
     if use_dom && !use_ui_tree {
@@ -1127,9 +1329,15 @@ pub fn capture_for_polling(params: &SnapshotParams) -> Result<SnapshotResult, St
 }
 
 /// A polling capture of the application owning the top-level window `handle`,
-/// for a tool reading back the effect of acting on it.
+/// for a tool reading back the effect of acting on it. Reads the page or the
+/// whole browser like the last Snapshot did, so the two can be compared.
 pub(crate) fn capture_window_for_polling(handle: isize) -> Result<SnapshotResult, String> {
-    capture_inner(&SnapshotParams::default(), false, Some(handle))
+    let use_dom = state::last_used_dom();
+    let params = SnapshotParams {
+        use_dom: Some(BoolOrString::Bool(use_dom)),
+        ..Default::default()
+    };
+    capture_inner(&params, false, Some(handle))
 }
 
 fn capture_inner(
@@ -1194,6 +1402,9 @@ fn capture_inner(
     let mut dom_found = false;
     let mut dom_scroll_percent = 0.0;
     let mut window_trees: Vec<WindowTree> = Vec::new();
+    // What the narrowed report needs beyond the node lists.
+    let mut narrowed_windows: Vec<(isize, String)> = Vec::new();
+    let mut narrowed_covered = std::collections::HashSet::<u64>::new();
     let mut uia_truncated = false;
     let mut ia2_truncated = false;
     // Set when a window's own scan carried the capture past `timeout_ms`.
@@ -1202,6 +1413,10 @@ fn capture_inner(
     // Windows that answered the scan with nothing because this process is not
     // allowed to see into them.
     let mut blocked_windows: Vec<String> = Vec::new();
+    // A browser that stopped drawing its page because nothing of it is visible.
+    let mut hidden_page: Option<String> = None;
+    let mut unresponsive_windows: Vec<String> = Vec::new();
+    let mut unreadable_windows: Vec<String> = Vec::new();
 
     if use_ui_tree && !walk_windows.is_empty() {
         // A whole-desktop sweep is a "which window do I want" question, and
@@ -1216,17 +1431,42 @@ fn capture_inner(
         } else {
             3
         };
-        let walks = walk_scan_targets(&ordered, use_dom, collect_text, deadline, max_retries)?;
+        let grace = if scan_options.scope == SnapshotScope::All {
+            Duration::ZERO
+        } else {
+            SINGLE_WINDOW_GRACE
+        };
+        let walks = walk_scan_targets(
+            &ordered,
+            use_dom,
+            collect_text,
+            deadline,
+            grace,
+            max_retries,
+        )?;
         for (window_index, (win, (walk, finished_late))) in
             ordered.into_iter().zip(walks).enumerate()
         {
             let hwnd = HWND(win.handle as *mut _);
             let (root_raw, elements) = match walk {
                 WalkWindowResult::Success(result) => result,
-                WalkWindowResult::Failed => continue,
+                // A window can close while it is being read.
+                WalkWindowResult::Failed(error) => {
+                    if window::exists(win.handle) {
+                        unreadable_windows.push(format!("{} ({error})", window_name(win)));
+                    }
+                    continue;
+                }
+                WalkWindowResult::Unresponsive => {
+                    if window::exists(win.handle) {
+                        unresponsive_windows.push(window_name(win));
+                    }
+                    continue;
+                }
+                // Windows are read in parallel, so later ones may have made it.
                 WalkWindowResult::DeadlineExceeded => {
                     uia_truncated = true;
-                    break;
+                    continue;
                 }
             };
             // The deadline is checked before each window, not during one, so a
@@ -1301,12 +1541,18 @@ fn capture_inner(
             });
 
             let element_count = elements.len();
+            let page_missing = elements.iter().any(|el| el.name == CHROMIUM_PAGE_HOST)
+                && !elements
+                    .iter()
+                    .any(|el| el.control_type == uia::DOCUMENT_CONTROL_TYPE);
+            let unique = unique_identities(&elements);
             // Every Chromium-family renderer (Chrome, Edge, and the Electron
             // shells built on them) and Firefox expose the page as a Document
             // element. An earlier `automation_id == "RootWebArea"` probe never
             // matched: Chromium does not surface that name through UI
             // Automation, so the DOM branch found no root and dropped the
             // window's elements entirely.
+            let owner_process = window::ProcessIdentity::of_window(win.handle);
             let dom_root = if use_dom && win.is_browser() {
                 elements
                     .iter()
@@ -1359,7 +1605,8 @@ fn capture_inner(
                     if element_index < root_index || !inside_rect(&el, &bounds) {
                         continue;
                     }
-                } else if use_dom && win.is_browser() {
+                } else if use_dom && win.is_firefox() {
+                    // IAccessible2 supplies the page below.
                     continue;
                 }
                 if el.control_type == uia::WINDOW_CONTROL_TYPE {
@@ -1383,6 +1630,11 @@ fn capture_inner(
                     element_index,
                     window_element_base,
                 )
+                .map(|node| state::ElementNode {
+                    unique: unique[element_index],
+                    owner_process: Some(owner_process),
+                    ..node
+                })
                 .and_then(|node| clip_node_to_rect(node, selected_rect.as_ref()))
                 .and_then(|node| clip_node_to_rect(node, owner_bounds.as_ref())) else {
                     continue;
@@ -1397,6 +1649,10 @@ fn capture_inner(
                     && !el.is_offscreen
                     && !el.name.trim().is_empty()
                 {
+                    let node = state::ElementNode {
+                        informative: true,
+                        ..node
+                    };
                     // Text the window is showing: a calculator's result, a
                     // dialog's message, a status line. This used to be
                     // gated on `dom_root.is_some()`, so it only ever
@@ -1445,6 +1701,7 @@ fn capture_inner(
                                 element.rect.bottom,
                             ),
                             has_focus: element.focused,
+                            ..Default::default()
                         };
                         let Some(node) = clip_node_to_rect(node, selected_rect.as_ref()) else {
                             continue;
@@ -1452,7 +1709,10 @@ fn capture_inner(
                         if element.interactive && element.enabled {
                             local_interactive.push(node);
                         } else {
-                            local_informative.push(node);
+                            local_informative.push(state::ElementNode {
+                                informative: true,
+                                ..node
+                            });
                         }
                     }
                 }
@@ -1475,33 +1735,41 @@ fn capture_inner(
             // Another window of the same application that sits entirely behind
             // the one asked about — a second Notepad window — only adds
             // controls the caller cannot reach. A whole-desktop sweep keeps
-            // it: there the point is discovering what exists.
+            // it: there the point is discovering what exists. So does a
+            // dialog, which belongs to the window asked about.
             let entirely_covered = interactive_covered
                 .iter()
                 .chain(&informative_covered)
                 .chain(&scrollable_covered)
                 .all(|covered| *covered);
-            if window_index > 0 && scan_options.scope != SnapshotScope::All && entirely_covered {
+            if page_missing && entirely_covered && window_index == 0 {
+                hidden_page = Some(window_label.clone());
+            }
+            if window_index > 0
+                && scan_options.scope != SnapshotScope::All
+                && entirely_covered
+                && !window::is_owned(win.handle)
+            {
                 window_element_base += element_count;
                 continue;
             }
 
+            let narrowed_name = window_label.clone();
             if !local_interactive.is_empty()
                 || !local_scrollable.is_empty()
                 || !local_informative.is_empty()
             {
+                let clicks_land = crate::background::reason().is_none();
                 let mut children = Vec::with_capacity(
                     local_interactive.len() + local_scrollable.len() + local_informative.len(),
                 );
                 children.extend(local_interactive.iter().zip(&interactive_covered).map(
-                    |(n, covered)| {
-                        format_tree_line(n, if *covered { COVERED_ACTION } else { "click" })
-                    },
+                    |(n, covered)| format_tree_line(n, action_verb(*covered, "click", clicks_land)),
                 ));
                 children.extend(local_informative.iter().zip(&informative_covered).map(
                     |(n, covered)| {
                         let line = format_informative_line(n);
-                        if *covered {
+                        if *covered && clicks_land {
                             format!("{line}  [{COVERED_ACTION}]")
                         } else {
                             line
@@ -1510,7 +1778,7 @@ fn capture_inner(
                 ));
                 children.extend(local_scrollable.iter().zip(&scrollable_covered).map(
                     |(n, covered)| {
-                        format_tree_line(n, if *covered { COVERED_ACTION } else { "scroll" })
+                        format_tree_line(n, action_verb(*covered, "scroll", clicks_land))
                     },
                 ));
                 window_trees.push(WindowTree {
@@ -1518,6 +1786,17 @@ fn capture_inner(
                     children,
                 });
             }
+
+            narrowed_windows.push((win.handle, narrowed_name));
+            narrowed_covered.extend(
+                local_interactive
+                    .iter()
+                    .zip(&interactive_covered)
+                    .chain(local_scrollable.iter().zip(&scrollable_covered))
+                    .chain(local_informative.iter().zip(&informative_covered))
+                    .filter(|(_, covered)| **covered)
+                    .map(|(node, _)| node.element_id),
+            );
 
             interactive_nodes.extend(local_interactive);
             annotation_skips.extend(interactive_covered);
@@ -1528,6 +1807,54 @@ fn capture_inner(
         }
     }
     let uia_ms = uia_start.elapsed().as_secs_f64() * 1000.0;
+
+    blocked_windows.sort();
+    blocked_windows.dedup();
+    let complete = use_ui_tree
+        && !uia_truncated
+        && !ia2_truncated
+        && blocked_windows.is_empty()
+        && hidden_page.is_none()
+        && unresponsive_windows.is_empty()
+        && unreadable_windows.is_empty();
+    let timeout_ms = scan_options.timeout.as_millis();
+    let mut scan_notes = String::new();
+    if uia_truncated {
+        scan_notes += &format!("\nUI Tree Scan: truncated at timeout_ms={timeout_ms}");
+    }
+    if ia2_truncated {
+        scan_notes += "\nFirefox DOM Scan: truncated at the deadline, 5000 visits, or depth 128.";
+    }
+    if overran_budget && !uia_truncated {
+        scan_notes += &format!(
+            "\nUI Tree Scan: completed in longer than timeout_ms={timeout_ms} — one window's \
+             provider was slower than the budget. The tree is complete; raise timeout_ms to \
+             stop this being surprising."
+        );
+    }
+    if let Some(name) = &hidden_page {
+        scan_notes += &format!(
+            "\nNo page content: {name} is completely covered, and Chromium browsers hide their \
+             page then. Uncover part of it, or launch the browser with \
+             --disable-features=CalculateNativeWinOcclusion."
+        );
+    }
+    if !unresponsive_windows.is_empty() {
+        scan_notes += &format!(
+            "\nNot responding (skipped): {}",
+            unresponsive_windows.join(", ")
+        );
+    }
+    if !unreadable_windows.is_empty() {
+        scan_notes += &format!("\nCould not be read: {}", unreadable_windows.join(", "));
+    }
+    if !blocked_windows.is_empty() {
+        scan_notes += &format!(
+            "\nElevated windows (not readable from this session): {}. Their contents are hidden \
+             by Windows UI privilege isolation; restart the server elevated to inspect them.",
+            blocked_windows.join(", ")
+        );
+    }
 
     // --- Screenshot + annotation (only when use_vision) ---
     let image_start = Instant::now();
@@ -1624,6 +1951,7 @@ fn capture_inner(
     }
     let image_ms = image_start.elapsed().as_secs_f64() * 1000.0;
 
+    let narrowing = Narrowing::from_params(params)?;
     // --- Response text assembly ---
     // `WaitFor` polls this several times a second and reads only the node
     // lists and window titles, never the rendered text. Building the tables,
@@ -1638,14 +1966,41 @@ fn capture_inner(
             scrollable_nodes,
             informative_nodes,
             value_text,
+            use_dom,
             dom_found,
             dom_scroll_percent,
             focused_window_title: foreground.as_ref().map(|w| w.title.clone()),
+            complete,
             window_titles: table_windows
                 .iter()
                 .map(|w| w.title.clone())
                 .chain(foreground.as_ref().map(|w| w.title.clone()))
                 .collect(),
+        });
+    }
+
+    if let Some(narrowing) = narrowing {
+        let elements: Vec<_> = interactive_nodes
+            .iter()
+            .chain(&scrollable_nodes)
+            .chain(&informative_nodes)
+            .map(|node| (node, narrowed_covered.contains(&node.element_id)))
+            .collect();
+        let text = narrowing.render(&narrowed_windows, &elements) + &scan_notes;
+        return Ok(SnapshotResult {
+            generation,
+            text,
+            png_bytes,
+            interactive_nodes,
+            scrollable_nodes,
+            informative_nodes,
+            value_text,
+            use_dom,
+            dom_found,
+            dom_scroll_percent,
+            focused_window_title: foreground.as_ref().map(|w| w.title.clone()),
+            window_titles: table_windows.iter().map(|w| w.title.clone()).collect(),
+            complete,
         });
     }
 
@@ -1730,32 +2085,7 @@ fn capture_inner(
     if use_ui_tree {
         text += "\n\nUI Tree:\n";
         text += &render_tree(&window_trees);
-        if uia_truncated {
-            text += &format!(
-                "\nUI Tree Scan: truncated at timeout_ms={}",
-                scan_options.timeout.as_millis()
-            );
-        }
-        if ia2_truncated {
-            text += "\nFirefox DOM Scan: truncated at the deadline, 5000 visits, or depth 128.";
-        }
-        if overran_budget && !uia_truncated {
-            text += &format!(
-                "
-UI Tree Scan: completed in longer than timeout_ms={} — one window's                  provider was slower than the budget. The tree is complete; raise                  timeout_ms to stop this being surprising.",
-                scan_options.timeout.as_millis()
-            );
-        }
-        if !blocked_windows.is_empty() {
-            blocked_windows.sort();
-            blocked_windows.dedup();
-            text += &format!(
-                "\nElevated windows (not readable from this session): {}. \
-                 Their contents are hidden by Windows UI privilege isolation; \
-                 restart the server elevated to inspect them.",
-                blocked_windows.join(", ")
-            );
-        }
+        text += &scan_notes;
     } else {
         text += "\n\nUI Tree: Skipped for fast screenshot-only capture. Call Snapshot when you need interactive or scrollable elements.\n";
     }
@@ -1775,10 +2105,12 @@ UI Tree Scan: completed in longer than timeout_ms={} — one window's           
         scrollable_nodes,
         informative_nodes,
         value_text,
+        use_dom,
         dom_found,
         dom_scroll_percent,
         focused_window_title,
         window_titles,
+        complete,
     })
 }
 
@@ -1808,7 +2140,50 @@ mod tests {
             center,
             bounding_box: (center.0, center.1, center.0 + 1, center.1 + 1),
             has_focus: false,
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn narrowing_keeps_only_matching_elements() {
+        let mut equals = named_node("Equals", "button", (1, 2));
+        equals.element_id = 7;
+        equals.automation_id = "equalButton".to_string();
+        let result = named_node("Display is 0", "text", (3, 4));
+        let narrowing = Narrowing::from_params(&SnapshotParams {
+            find: Some("EQUALbutton".to_string()),
+            role: Some("Button".to_string()),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            narrowing.render(
+                &[(0, "Calc".to_string())],
+                &[(&equals, true), (&result, false)]
+            ),
+            "Matches: 1
+window \"Calc\"
+  id=7 button \"Equals\" #equalButton (1,2) [covered]"
+        );
+    }
+
+    #[test]
+    fn a_summary_counts_control_types() {
+        let one = named_node("1", "button", (1, 1));
+        let two = named_node("2", "button", (2, 2));
+        let narrowing = Narrowing::from_params(&SnapshotParams {
+            summary: Some(BoolOrString::Bool(true)),
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            narrowing.render(&[(0, "Calc".to_string())], &[(&one, false), (&two, false)]),
+            "Matches: 2
+window \"Calc\"
+  button: 2"
+        );
     }
 
     #[test]
@@ -2228,6 +2603,7 @@ mod tests {
             center: (10, 20),
             bounding_box: (0, 0, 20, 40),
             has_focus: false,
+            ..Default::default()
         };
         assert_eq!(
             format_tree_line(&node, "click"),
@@ -2255,6 +2631,7 @@ mod tests {
             center: (10, 20),
             bounding_box: (0, 0, 20, 40),
             has_focus: false,
+            ..Default::default()
         };
         let line = format_tree_line(&node, "click");
         assert!(
@@ -2279,6 +2656,7 @@ mod tests {
             center: (10, 20),
             bounding_box: (0, 0, 20, 40),
             has_focus: false,
+            ..Default::default()
         };
         let line = format_tree_line(&node, "click");
         assert!(
@@ -2308,6 +2686,7 @@ mod tests {
             is_scrollable: false,
             vertical_scroll_percent: 0.0,
             value: String::new(),
+            states: Vec::new(),
             clickable_point: clickable,
         }
     }
@@ -2351,6 +2730,7 @@ mod tests {
             center: (100, 100),
             bounding_box: (0, 0, 200, 200),
             has_focus: false,
+            ..Default::default()
         };
         let region = windows::Win32::Foundation::RECT {
             left: 100,

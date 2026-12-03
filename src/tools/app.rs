@@ -7,6 +7,7 @@ use rmcp::schemars;
 use serde::Deserialize;
 
 use crate::apps::{self, title_case};
+use crate::foreground::FrontGuard;
 use crate::params::{BoolOrString, ListOrString, opt_bool};
 use crate::tools::snapshot::SnapshotParams;
 use crate::window;
@@ -93,13 +94,19 @@ pub fn app(params: AppParams) -> Result<String, String> {
         return launch_executable(&executable, args.unwrap_or_default(), cwd.as_deref());
     }
 
+    if mode == AppMode::Switch {
+        crate::background::ensure_input_allowed("App switch")?;
+    }
     let (message, handle) = match mode {
         AppMode::Launch => launch(name.as_deref()),
         AppMode::Resize => resize(name.as_deref(), window_loc, window_size),
         AppMode::Switch => switch(name.as_deref()),
         AppMode::LaunchExecutable => unreachable!("handled above"),
     };
-    if !snapshot || (handle.is_none() && mode != AppMode::Launch) {
+    // Without a window to capture, only a launch that was free to take the
+    // foreground can expect its window there.
+    let foreground_is_ours = mode == AppMode::Launch && crate::background::reason().is_none();
+    if !snapshot || (handle.is_none() && !foreground_is_ours) {
         return Ok(message);
     }
     // Capture the window this call acted on, not whatever is in front: a
@@ -170,15 +177,26 @@ fn launch(name: Option<&str>) -> Outcome {
         return (r#"name is required for mode="launch""#.to_string(), None);
     };
     let existing: Vec<isize> = window::list_windows().iter().map(|w| w.handle).collect();
+    let guard = FrontGuard::for_launch();
     let (response, status, pid, matched_name) = apps::launch_app(name);
     if status != 0 {
         return (response, None);
     }
+    if let (Some(guard), Some(pid)) = (&guard, pid) {
+        guard.set_pid(pid);
+    }
     match window::wait_for_window(pid, &matched_name, Duration::from_secs(10), &existing) {
-        Some(handle) => (
-            format!("{} launched.", title_case(&matched_name)),
-            Some(handle),
-        ),
+        Some(handle) => {
+            let background = guard.map_or("", |guard| {
+                guard.set_window(handle);
+                " Its window is behind the user's, who keeps the focus; work in it with \
+                 window=<title>, element ids and Screenshot window."
+            });
+            (
+                format!("{} launched.{background}", title_case(&matched_name)),
+                Some(handle),
+            )
+        }
         None => (
             format!(
                 "Launching {} sent, but window not detected yet.",
@@ -226,9 +244,6 @@ fn switch(name: Option<&str>) -> Outcome {
         Ok(None) => return (format!("Application {} not found.", title_case(name)), None),
         Err(error) => return (error, None),
     };
-    if let Err(error) = crate::background::ensure_input_allowed("App switch") {
-        return (error, None);
-    }
 
     let was_minimized = window::is_minimized(target.handle);
     window::switch_to(target.handle);
@@ -263,22 +278,36 @@ fn launch_executable(
     let resolved_executable = resolve_executable(executable)?;
     let resolved_cwd = cwd.map(resolve_cwd).transpose()?;
 
-    let mut command = std::process::Command::new(&resolved_executable);
-    command
-        .args(&args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    if let Some(dir) = &resolved_cwd {
-        command.current_dir(dir);
+    let guard = FrontGuard::for_launch();
+    // Batch files go through cmd.exe, whose quoting the standard library knows,
+    // and have no window of their own to keep back.
+    let is_program = Path::new(&resolved_executable)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    let pid = if guard.is_some() && is_program {
+        apps::spawn_unactivated(&resolved_executable, &args, resolved_cwd.as_deref())
+    } else {
+        let mut command = std::process::Command::new(&resolved_executable);
+        command
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Some(dir) = &resolved_cwd {
+            command.current_dir(dir);
+        }
+        command
+            .spawn()
+            .map(|child| child.id())
+            .map_err(|error| error.to_string())
+    }
+    .map_err(|error| format!("Failed to launch executable: {error}"))?;
+    if let Some(guard) = guard {
+        guard.set_pid(pid);
     }
 
-    let child = command
-        .spawn()
-        .map_err(|e| format!("Failed to launch executable: {e}"))?;
-
     let payload = serde_json::json!({
-        "pid": child.id(),
+        "pid": pid,
         "executable": resolved_executable,
         "args": args,
         "cwd": resolved_cwd,

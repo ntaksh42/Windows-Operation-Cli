@@ -7,18 +7,19 @@
 use std::cell::OnceCell;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::System::Threading::{
-    AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+    AttachThreadInput, GetCurrentThreadId, GetProcessTimes, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, EnumWindows, FindWindowW, GA_ROOT,
-    GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindow, IsWindowVisible,
-    IsZoomed, MoveWindow, SW_RESTORE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
-    SetWindowPos, ShowWindow, WindowFromPoint,
+    GA_ROOTOWNER, GUITHREADINFO, GW_OWNER, GetAncestor, GetClassNameW, GetForegroundWindow,
+    GetGUIThreadInfo, GetWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, HWND_TOP, IsIconic, IsWindow, IsWindowVisible, IsZoomed, MoveWindow,
+    SMTO_ABORTIFHUNG, SW_RESTORE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
+    SetForegroundWindow, SetWindowPos, ShowWindow, WM_NULL, WindowFromPoint,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
@@ -263,6 +264,101 @@ pub fn list_snapshot_windows() -> Vec<SnapshotWindow> {
     windows
 }
 
+pub fn exists(handle: isize) -> bool {
+    unsafe { IsWindow(Some(HWND(handle as *mut _))).as_bool() }
+}
+
+/// The process owning `handle`, or 0 when the window is gone.
+pub fn process_id(handle: isize) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(HWND(handle as *mut _), Some(&mut pid)) };
+    pid
+}
+
+/// A process, told apart from a later one that was given the same id.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    pub pid: u32,
+    /// Start time, or 0 when it could not be read.
+    pub started: u64,
+}
+
+impl ProcessIdentity {
+    /// The process owning `handle`.
+    pub fn of_window(handle: isize) -> Self {
+        let pid = process_id(handle);
+        let started = unsafe {
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).and_then(|process| {
+                let mut times = [FILETIME::default(); 4];
+                let [created, exited, kernel, user] = &mut times;
+                let read = GetProcessTimes(process, created, exited, kernel, user);
+                let _ = CloseHandle(process);
+                read.map(|()| (created.dwHighDateTime as u64) << 32 | created.dwLowDateTime as u64)
+            })
+        }
+        .unwrap_or(0);
+        Self { pid, started }
+    }
+
+    /// Whether `handle` still belongs to this process. Windows gives the handle
+    /// of a closed window to a new one sooner or later, and the id of an ended
+    /// process to another.
+    pub fn owns(self, handle: isize) -> bool {
+        self.is(Self::of_window(handle))
+    }
+
+    fn is(self, now: Self) -> bool {
+        self.pid == now.pid
+            && (self.started == now.started || self.started == 0 || now.started == 0)
+    }
+}
+
+/// The visible, titled windows of one process, without its tooltips.
+pub fn titled_windows_of(pid: u32) -> Vec<WindowInfo> {
+    list_windows()
+        .into_iter()
+        .filter(|window| window.pid == pid)
+        .filter(|window| {
+            !window_class_name(HWND(window.handle as *mut _))
+                .to_ascii_lowercase()
+                .contains("tooltip")
+        })
+        .collect()
+}
+
+/// Every top-level window, visible or not.
+pub fn all_top_level() -> Vec<isize> {
+    unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe { (*(lparam.0 as *mut Vec<isize>)).push(hwnd.0 as isize) };
+        true.into()
+    }
+    let mut windows: Vec<isize> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(
+            Some(collect),
+            LPARAM(&mut windows as *mut Vec<isize> as isize),
+        );
+    }
+    windows
+}
+
+/// Whether the window's thread is taking messages. A UI Automation call into
+/// a window that is not would block until its own timeout.
+pub fn is_responding(handle: isize, timeout: Duration) -> bool {
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            HWND(handle as *mut _),
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            timeout.as_millis().clamp(1, u32::MAX as u128) as u32,
+            None,
+        )
+    };
+    sent.0 != 0
+}
+
 /// Reads a window's current screen bounds as `(x, y, width, height)`.
 pub fn get_window_rect(handle: isize) -> Option<(i32, i32, i32, i32)> {
     window_rect(handle)
@@ -292,10 +388,7 @@ pub fn is_point_occluded(x: i32, y: i32, owner_handle: isize) -> bool {
         // top-level window.
         let hit_root = GetAncestor(hit, GA_ROOT);
         let owner_root = GetAncestor(owner, GA_ROOT);
-        if !hit_root.0.is_null() && hit_root == owner_root {
-            return false;
-        }
-        true
+        hit_root.0.is_null() || hit_root != owner_root
     }
 }
 
@@ -363,6 +456,11 @@ pub fn foreground_window() -> Option<WindowInfo> {
             pid,
         })
     }
+}
+
+/// Whether another window owns `handle`, as a dialog's does.
+pub fn is_owned(handle: isize) -> bool {
+    unsafe { GetWindow(HWND(handle as *mut _), GW_OWNER) }.is_ok_and(|owner| !owner.0.is_null())
 }
 
 pub fn is_minimized(handle: isize) -> bool {
@@ -492,6 +590,33 @@ pub fn root_window(handle: isize) -> isize {
     }
 }
 
+/// The window that is active, or 0.
+pub fn foreground_handle() -> isize {
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+/// Whether keys sent now reach `handle`'s application: its window is active,
+/// it is a popup of the active window, or its process holds the focus.
+pub fn has_keyboard(handle: isize) -> bool {
+    let foreground = foreground_handle();
+    if foreground == 0 {
+        return false;
+    }
+    let pid = process_id(handle);
+    let owner = unsafe { GetAncestor(HWND(handle as *mut _), GA_ROOTOWNER) };
+    if foreground == handle || foreground == owner.0 as isize || process_id(foreground) == pid {
+        return true;
+    }
+    // A packaged app's frame is active while its other process has the focus.
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok()
+        && !info.hwndFocus.0.is_null()
+        && process_id(info.hwndFocus.0 as isize) == pid
+}
+
 /// How long a launch waits for a window it did not see before settling for
 /// one that was already open — the app may be single-instance and have
 /// activated its existing window instead of opening another.
@@ -596,5 +721,21 @@ mod name_match_tests {
                 .handle,
             2
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reused_process_id_is_another_process() {
+        let process = |pid, started| ProcessIdentity { pid, started };
+        assert!(process(7, 100).is(process(7, 100)));
+        assert!(!process(7, 100).is(process(7, 200)));
+        assert!(!process(7, 100).is(process(8, 100)));
+        // A start time that could not be read decides nothing.
+        assert!(process(7, 100).is(process(7, 0)));
+        assert!(!process(7, 0).is(process(8, 0)));
     }
 }

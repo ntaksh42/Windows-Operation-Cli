@@ -7,6 +7,7 @@ Rust 再実装の基準仕様。元実装: E:\Windows-MCP\src\windows_mcp\
 - MCP クライアント（特に Claude Desktop）は配列や bool を JSON 文字列で送ることがある。パラメータは `bool` / `Vec<i32>` に加え、JSON 文字列フォールバックを受け付けること（Python 版の `_as_bool` / `_as_loc` 相当）。
 - 期待されるエラー（ファイル未存在など）は整形済み文字列で返す。想定外の例外は MCP の isError として返す。
 - Rust 版では PostHog テレメトリは実装しない（自分用のため不要）。
+- マウス・キーボード・フォーカスは、呼び出しに `headed: bool=true` があるときだけ使う。対象は InvokeElement / Click / Type / Scroll / Move / Shortcut / MultiSelect / MultiEdit / App。省略時は UI Automation とウィンドウメッセージで背面のウィンドウを操作し、それでは実行できない呼び出しはエラーにする。操作から 3 秒間は `LockSetForegroundWindow` でアプリが前面に出るのを防ぎ（クリック、Alt、Windows キーで解除する）、それでも前面に出た場合は元のウィンドウを前面に戻す。`WINDOWS_MCP_BACKGROUND=1` とロック中のセッションでは `headed=true` も拒否し、`WINDOWS_MCP_BACKGROUND=0` では常に入力を使う。以下の各節にある座標クリックやキー入力の手順は、入力を使う場合のもの。
 - fuzzy マッチ: App/ウィンドウ名は score_cutoff 70、Process 名フィルタは partial_ratio > 60。Rust では rapidfuzz 系クレートで同等に。
 
 ---
@@ -127,7 +128,8 @@ desktop
 ```
 - 1920x1080 キャップ + WINDOWS_MCP_SCREENSHOT_SCALE (0.1–1.0) を乗算、LANCZOS 縮小。
 - interactive_nodes / scrollable_nodes のフラットリストをサーバー状態に保持 → Click 等の label 解決に使う（label は interactive 先、超えた分は scrollable のオフセット）。Snapshot 未実行での label 使用は "Desktop state is empty. Please call Snapshot first."
-- 各 interactive 要素は Snapshot 世代を含む `element_id`、`parent_id`、所有 HWND、
+- label には Snapshot が表示する `element_id` を渡す。世代が違えばエラーにする。位置番号の label は互換のために受け付けるが、世代は確認できない。
+- 各 interactive 要素は Snapshot 世代を含む `element_id`、`parent_id`、所有 HWND、その所有プロセス（PID と開始時刻）、
   RuntimeId、AutomationId、ControlType、bounds、対応 semantic actions を保持する。
   新しい Snapshot は前世代の element_id を無効化する。
 - 注釈画像: interactive_nodes の index を番号としてバウンディングボックス描画。
@@ -156,15 +158,37 @@ loc/label どちらか必須。応答 `"{Hover|Single|Double} {button} clicked a
 
 ## 8.1 InvokeElement
 
-`element_id: uint64?`、`element_ids: [uint64]?`（少なくとも一方。複数は順に実行し、失敗時はそこで止めて実行済みを報告）、
-`fallback_to_click: bool=false`、`report_text: bool=true`（実行後、要素のウィンドウに最後の Snapshot 以降新たに現れた
-テキスト（要素名と ValuePattern の値。値は 200 文字まで）を最大 15 件、最大 0.4 秒ポーリングして報告。要素 id は無効化しない）。最新 Snapshot の
-構造化要素を所有ウィンドウ内で RuntimeId により一意に再解決し、Invoke、
-SelectionItem.Select、Toggle、ExpandCollapse の順で利用可能なUIAパターンを
-実行する。RuntimeId一致がない場合のみ、AutomationId、ControlType、boundsの
-全一致を再解決に使用する。古いID、閉じたウィンドウ、複数一致はエラー。
-座標クリックは明示指定時だけ許可し、保存された中心が現在の所有ウィンドウと
-要素bounds内にあることを検証する。
+| param | type | default |
+|---|---|---|
+| element_id / element_ids | uint64? / [uint64]? | 少なくとも一方。複数は順に実行し、失敗したらそこで止める |
+| action | enum | auto（invoke / select / add_to_selection / toggle / check / uncheck / expand / collapse） |
+| wait_for / wait_for_gone | string? | null（実行後、アプリにこの文字列が現れる／消えるまで待つ） |
+| wait_timeout | float | 10.0（両方の待機を合わせた上限。0<t≤120） |
+| fallback_to_click | bool | false（`headed=true` が必要） |
+| report_text | bool | true |
+
+- 要素は所有ウィンドウ内で RuntimeId により再解決する。RuntimeId で見つからない場合は、ControlType・AutomationId・Name の組が取得時も現在もウィンドウ内に 1 つだけのときに限り、それを同じ要素とみなす。
+- 所有ウィンドウの HWND が取得時と別のプロセス（PID または開始時刻が違う）のものになっていれば拒否する。
+- `auto` は Invoke、SelectionItem.Select、Toggle、ExpandCollapse の順で、利用できる UIA パターンを実行する。`check` / `uncheck` / `expand` / `collapse` は、すでにその状態なら何も送らない。
+- `report_text` は、最後の Snapshot 以降に要素のウィンドウへ新たに現れたテキスト（要素名と ValuePattern の値。値は 200 文字まで）を、最大 0.4 秒ポーリングして最大 15 件報告する。`wait_for` / `wait_for_gone` が成立したときの走査が対象のウィンドウを最後まで読めていれば、その結果を使う。要素 id は無効化しない。
+- 座標クリックは明示指定時だけ許可し、保存された中心が現在の所有ウィンドウと要素 bounds 内にあることを検証する。
+
+応答は表示文に加えて `structuredContent` で返す。
+
+| field | 内容 |
+|---|---|
+| outcome | `completed` / `stopped`（要素の操作に失敗して停止）/ `wait_timed_out` / `refused`（何も実行していない） |
+| elements[] | 要求順に `element_id`、`sent`（`yes` / `no` / `unknown`）、`confirmed`、分かる場合は `action` と `state` |
+| waits[] | `text`、`gone`、`met` |
+| opened_windows[] | 開いたウィンドウのタイトル |
+| message | 表示文 |
+
+- `confirmed` は、状態を読み戻せた場合、ウィンドウが開いた場合、操作前の状態では成立しない待機が成立した場合に true にする。
+- エラー時は表示文の末尾にも `sent` と `confirmed` を書く。エラーの表示文だけをモデルに渡すクライアントがあるため。
+- 入力ロックは操作の送信までとし、待機とテキストの報告の間は保持しない。その間、同じプロセスへの操作と、マウス・キーボードを使う操作は待たせる。
+
+## 8.2 マウス入力
+
 Rust では SendInput（MOUSEEVENTF_ABSOLUTE は仮想スクリーン基準に正規化）。double click は GetDoubleClickTime()/2 の間隔。click 間 sleep 0.05s、操作後は既定 0.02s（`WINDOWS_MCP_INPUT_SETTLE_MS` で変更可能）。
 
 ## 9. Type
@@ -178,7 +202,7 @@ Rust では SendInput（MOUSEEVENTF_ABSOLUTE は仮想スクリーン基準に�
 | press_enter | bool | false |
 
 応答 `"Typed {text} at ({x},{y})."`
-手順: クリックでフォーカス → caret → clear → 入力。UTF-8 で 20 バイト以上かつ改行・タブ・復帰なしなら、テキスト形式のみのクリップボードでペースト（元内容を保存→復元）。部分入力はエラー、確認不能は警告を返し、二重送信を避ける。それ以外は 1 文字ずつ送信 (interval 0.005s)。\n→Enter、\t→Tab。press_enter で最後に Enter。
+手順: クリックでフォーカス → caret → clear → 入力。クリックから 1 秒たっても、アクティブなウィンドウが変わらず、クリック先のアプリにもキー入力が届かない場合は、入力せずにエラーにする。UTF-8 で 20 バイト以上かつ改行・タブ・復帰なしなら、テキスト形式のみのクリップボードでペースト（元内容を保存→復元）。部分入力はエラー、確認不能は警告を返し、二重送信を避ける。それ以外は 1 文字ずつ送信 (interval 0.005s)。\n→Enter、\t→Tab。press_enter で最後に Enter。
 
 ## 10. Scroll
 
@@ -218,9 +242,9 @@ param: duration: int 秒。sleep。応答 `"Waited for {duration} seconds."`
 
 | param | type | default |
 |---|---|---|
-| condition | string | 必須: text_exists / active_window / element_exists / element_enabled / focused_element（別名 text/window/element/enabled/focused、`-`→`_`、小文字化） |
+| condition | string | 必須: text_exists / text_gone / active_window / element_exists / element_enabled / focused_element（別名 text/gone/window/element/enabled/focused、`-`→`_`、小文字化） |
 | text | string? | 条件による必須 |
-| window_name | string? | |
+| window_name | string? | active_window では待つタイトル。他の条件では調べるウィンドウ（前面でなくてよい。省略時はフォアグラウンド） |
 | timeout | float | 10.0（0<t≤120） |
 | interval | float | 0.25（0<i≤5） |
 | use_dom | bool | false |

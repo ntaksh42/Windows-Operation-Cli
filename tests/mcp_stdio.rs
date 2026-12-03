@@ -1,110 +1,10 @@
 #![cfg(windows)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::windows::process::CommandExt;
-use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant};
+mod harness;
 
+use harness::mcp::{McpServer, result_text};
 use serde_json::{Value, json};
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
-
-struct McpServer {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    responses: Receiver<Value>,
-}
-
-impl McpServer {
-    fn spawn() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_windows-operation-cli"))
-            .env("WINDOWS_MCP_DISABLED_TOOLS", "App,Click")
-            .env("WINDOWS_MCP_INPUT_OVERLAY", "0")
-            .env_remove("WINDOWS_MCP_AUDIT_LOG")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .expect("spawn server");
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take().expect("server stdout");
-        let (sender, responses) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(message) = serde_json::from_str::<Value>(&line)
-                    && sender.send(message).is_err()
-                {
-                    break;
-                }
-            }
-        });
-        Self {
-            child,
-            stdin,
-            responses,
-        }
-    }
-
-    fn send(&mut self, message: &Value) {
-        let stdin = self.stdin.as_mut().expect("server stdin");
-        writeln!(stdin, "{message}").expect("write request");
-        stdin.flush().expect("flush request");
-    }
-
-    fn notify(&mut self, method: &str) {
-        self.send(&json!({"jsonrpc": "2.0", "method": method}));
-    }
-
-    /// Sends a request and returns the response with the matching id,
-    /// skipping notifications and anything else the server emits meanwhile.
-    fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        let deadline = Instant::now() + RESPONSE_TIMEOUT;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let message = self
-                .responses
-                .recv_timeout(remaining)
-                .unwrap_or_else(|_| panic!("no response to request {id} ({method})"));
-            if message.get("method").is_none() && message.get("id") == Some(&json!(id)) {
-                return message;
-            }
-        }
-    }
-
-    fn call_tool(&mut self, id: u64, name: &str, arguments: Value) -> Value {
-        self.request(
-            id,
-            "tools/call",
-            json!({"name": name, "arguments": arguments}),
-        )
-    }
-}
-
-impl Drop for McpServer {
-    fn drop(&mut self) {
-        drop(self.stdin.take());
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn result_text(response: &Value) -> String {
-    response["result"]["content"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default()
-}
+use std::path::Path;
 
 fn assert_tool_error(response: &Value, expected_text: &str) {
     assert!(response.get("error").is_none(), "{response}");
@@ -115,20 +15,11 @@ fn assert_tool_error(response: &Value, expected_text: &str) {
 
 #[test]
 fn mcp_contract_preserves_business_errors_and_rejects_invalid_requests() {
-    let mut server = McpServer::spawn();
+    let mut server = McpServer::spawn("App,Click");
 
-    let initialize = server.request(
-        1,
-        "initialize",
-        json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": {},
-            "clientInfo": {"name": "regression-test", "version": "1"},
-        }),
-    );
+    let initialize = server.initialize();
     assert!(initialize.get("error").is_none(), "{initialize}");
     assert!(initialize["result"].is_object(), "{initialize}");
-    server.notify("notifications/initialized");
 
     let tools = server.request(2, "tools/list", json!({}));
     let listed = tools["result"]["tools"].as_array().expect("tools array");
@@ -136,6 +27,19 @@ fn mcp_contract_preserves_business_errors_and_rejects_invalid_requests() {
         listed.iter().any(|tool| tool["name"] == "Snapshot"),
         "{tools}"
     );
+
+    // Input is something a call has to ask for.
+    let headed: Vec<&str> = listed
+        .iter()
+        .filter(|tool| tool["inputSchema"]["properties"]["headed"].is_object())
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    for name in ["Click", "Type", "Scroll", "Move", "Shortcut"] {
+        assert!(headed.contains(&name), "{name} not in {headed:?}");
+    }
+    assert!(!headed.contains(&"Snapshot"), "{headed:?}");
+    let shortcut = server.call_tool(30, "Shortcut", json!({"shortcut": "f24"}));
+    assert_tool_error(&shortcut, "headed=true");
 
     let click = server.call_tool(3, "Click", json!({"loc": [10, 20]}));
     assert_tool_error(&click, "disabled");
@@ -172,4 +76,12 @@ fn mcp_contract_preserves_business_errors_and_rejects_invalid_requests() {
 
     let missing_mode = server.call_tool(8, "FileSystem", json!({"path": "unused"}));
     assert_tool_error(&missing_mode, "missing field `mode`");
+}
+
+#[test]
+fn a_refused_switch_is_an_error() {
+    let mut server = McpServer::spawn("");
+    server.initialize();
+    let switch = server.call_tool(2, "App", json!({"mode": "switch", "name": "any"}));
+    assert_tool_error(&switch, "headed=true");
 }

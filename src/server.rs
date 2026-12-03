@@ -6,11 +6,16 @@ use rmcp::{
     ErrorData as McpError, ServerHandler,
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock},
+    schemars,
     service::{RequestContext, RoleServer},
     tool, tool_handler, tool_router,
 };
 
-use crate::tool_policy::{ToolCall, with_input_lock};
+use serde::Deserialize;
+
+use crate::background;
+use crate::params::{BoolOrString, opt_bool};
+use crate::tool_policy::{ToolCall, wait_for_observers, with_input_lock};
 use crate::tools::app::{self, AppParams};
 use crate::tools::caret_info::{self, CaretInfoParams};
 use crate::tools::click::{self, ClickParams};
@@ -48,6 +53,34 @@ macro_rules! begin_tool {
     };
 }
 
+/// A tool's parameters, plus the switch that lets it use the mouse, keyboard
+/// and focus.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct Headed<T> {
+    #[serde(flatten)]
+    params: T,
+    /// Let this call move the mouse, press keys and bring windows to the front,
+    /// which interrupts whoever is using the computer. Only when the user
+    /// agreed to that. Defaults to false.
+    headed: Option<BoolOrString>,
+}
+
+impl<T> Headed<T> {
+    /// Runs `tool` with input allowed or not, one such call at a time.
+    fn run<R>(self, tool: impl FnOnce(T) -> R) -> Result<R, String> {
+        let headed = opt_bool(&self.headed, false)?;
+        Ok(with_input_lock(|| {
+            background::with_headed(headed, || {
+                // Mouse and keyboard input can reach any application.
+                if background::reason().is_none() {
+                    wait_for_observers(None);
+                }
+                tool(self.params)
+            })
+        }))
+    }
+}
+
 /// Wraps a tool's `Result<String, String>` into an MCP `CallToolResult`:
 /// `Ok` becomes success content, `Err` becomes an `isError` result (an
 /// expected, caller-facing failure — not a protocol-level error).
@@ -74,19 +107,37 @@ pub struct WindowsOperationCliServer;
 impl WindowsOperationCliServer {
     #[tool(
         name = "InvokeElement",
-        description = "Invokes UI element ids from the most recent Snapshot using UI Automation semantics. Pass element_ids to invoke several in order in one call (e.g. calculator buttons 8, multiply, 9, equals). The response reports the text the element's window now shows that it did not show at the last Snapshot (e.g. a calculator's result), so a follow-up Snapshot is only needed for new element ids; set report_text=false to skip that read. Set fallback_to_click=true to explicitly allow a validated coordinate click when no semantic action is available."
+        description = "Acts on UI element ids from the most recent Snapshot through UI Automation: no mouse, no keyboard, no focus, and it works on windows behind others or minimized. Prefer it over Click. action defaults to auto (press, select, toggle or expand, whichever the element offers); check, uncheck, expand and collapse do nothing when the element is already so. Pass element_ids to act on several in order in one call (e.g. calculator buttons 8, multiply, 9, equals). The response gives the state read back, any window that opened, and the text the window now shows that it did not show at the last Snapshot, so a follow-up Snapshot is only needed for new element ids; set report_text=false to skip that read. wait_for / wait_for_gone wait for a result in the same call. When it fails, elements[].sent (yes/no/unknown) says which actions reached the application: repeat only those with no. Other applications can be acted on while one call waits."
     )]
     async fn invoke_element(
         &self,
-        Parameters(params): Parameters<InvokeElementParams>,
+        Parameters(params): Parameters<Headed<InvokeElementParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("InvokeElement");
-        let result = tokio::task::spawn_blocking(move || {
-            with_input_lock(|| invoke_element::invoke_element(params))
+        // Other applications can be acted on while this one's answer is awaited.
+        let outcome = tokio::task::spawn_blocking(move || {
+            params
+                .run(invoke_element::act)
+                .map(|acted| acted.map_or_else(|refused| refused, invoke_element::Acted::observe))
         })
         .await
         .unwrap_or_else(|e| Err(format!("InvokeElement tool panicked: {e}")));
-        as_call_result(result, audit)
+        match outcome {
+            Ok(outcome) => {
+                let data = outcome.data;
+                let mut result = as_call_result(
+                    if outcome.ok {
+                        Ok(outcome.message)
+                    } else {
+                        Err(outcome.message)
+                    },
+                    audit,
+                )?;
+                result.structured_content = Some(data);
+                Ok(result)
+            }
+            Err(error) => as_call_result(Err(error), audit),
+        }
     }
 
     #[tool(
@@ -109,7 +160,7 @@ impl WindowsOperationCliServer {
 
     #[tool(
         name = "WaitFor",
-        description = "Polls the desktop (no screenshot) until a condition is met or timeout elapses. condition: text_exists/active_window/element_exists/element_enabled/focused_element (aliases: text/window/element/enabled/focused). text/window_name provide the target to match (casefold substring). timeout (default 10s, max 120s) and interval (default 0.25s, max 5s) control polling. Returns an error on timeout.",
+        description = "Polls the desktop (no screenshot) until a condition is met or timeout elapses. condition: text_exists/text_gone/active_window/element_exists/element_enabled/focused_element (aliases: text/gone/window/element/enabled/focused). text is the target to match (casefold substring). window_name names the window to look in, which need not be in front; without it the foreground window is used. timeout (default 10s, max 120s) and interval (default 0.25s, max 5s) control polling. Returns an error on timeout.",
         annotations(read_only_hint = true, destructive_hint = false)
     )]
     async fn wait_for_tool(
@@ -125,14 +176,14 @@ impl WindowsOperationCliServer {
 
     #[tool(
         name = "Click",
-        description = "Performs mouse clicks at specified coordinates [x, y] or passing a UI element's label/id. Supports button types: 'left' for selection/activation, 'right' for context menus, 'middle'. Supports clicks: 0=hover only, 1=single, 2=double, 3=triple. modifier optionally holds shift/ctrl/alt/win during the click. Provide either loc or label."
+        description = "Presses the control at coordinates [x, y] or with a Snapshot id (label). Without headed=true a plain single left click goes through UI Automation, like InvokeElement: the mouse does not move and no window comes forward. Coordinates then refer to the windows in the last Snapshot. With headed=true it is a real mouse click, which is also what right and middle buttons, clicks other than 1 (0=hover only, 2=double, 3=triple) and modifier (shift/ctrl/alt/win held during the click) need. Provide either loc or label."
     )]
     async fn click(
         &self,
-        Parameters(params): Parameters<ClickParams>,
+        Parameters(params): Parameters<Headed<ClickParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("Click");
-        let result = tokio::task::spawn_blocking(move || with_input_lock(|| click::click(params)))
+        let result = tokio::task::spawn_blocking(move || params.run(click::click).flatten())
             .await
             .unwrap_or_else(|error| Err(format!("Click tool panicked: {error}")));
         as_call_result(result, audit)
@@ -172,47 +223,45 @@ impl WindowsOperationCliServer {
 
     #[tool(
         name = "Type",
-        description = "Types text at specified coordinates [x, y] or passing a UI element's label/id. Set clear=True to clear existing text first, False to append. Set press_enter=True to submit after typing. Set caret_position to 'start' (beginning), 'end' (end), or 'idle' (default). Provide either loc or label. In background mode (WINDOWS_MCP_BACKGROUND=1 or a locked session) label is required and the text is set through UI Automation without keyboard input."
+        description = "Enters text into the field at coordinates [x, y] or with a Snapshot id (label). Set clear=True to replace existing text, False to append. caret_position 'start' prepends. Without headed=true the text is set through UI Automation, with no keyboard input or focus, and read back, and a combo box picks the item with that text; with it, the field is clicked and typed into, which press_enter needs and caret_position 'idle' (where the click lands) and 'end' then tell apart. Provide either loc or label."
     )]
     async fn type_tool(
         &self,
-        Parameters(params): Parameters<TypeParams>,
+        Parameters(params): Parameters<Headed<TypeParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("Type");
-        let result =
-            tokio::task::spawn_blocking(move || with_input_lock(|| typing::type_text(params)))
-                .await
-                .unwrap_or_else(|error| Err(format!("Type tool panicked: {error}")));
+        let result = tokio::task::spawn_blocking(move || params.run(typing::type_text).flatten())
+            .await
+            .unwrap_or_else(|error| Err(format!("Type tool panicked: {error}")));
         as_call_result(result, audit)
     }
 
     #[tool(
         name = "Scroll",
-        description = "Scrolls at coordinates [x, y], a UI element's label/id, or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. modifier optionally holds shift/ctrl/alt/win during scrolling. wheel_times controls amount (1 wheel ≈ 3-5 lines). In background mode (WINDOWS_MCP_BACKGROUND=1 or a locked session) label is required and scrolling goes through UI Automation."
+        description = "Scrolls the view around coordinates [x, y] or a Snapshot id (label). Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls amount (1 is about 3 lines). Without headed=true it goes through UI Automation and reports the position reached; with it, the mouse wheel is turned, at the current mouse position when neither loc nor label is given, optionally with modifier (shift/ctrl/alt/win) held."
     )]
     async fn scroll(
         &self,
-        Parameters(params): Parameters<ScrollParams>,
+        Parameters(params): Parameters<Headed<ScrollParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("Scroll");
-        let result =
-            tokio::task::spawn_blocking(move || with_input_lock(|| scroll::scroll(params)))
-                .await
-                .unwrap_or_else(|error| Err(format!("Scroll tool panicked: {error}")));
+        let result = tokio::task::spawn_blocking(move || params.run(scroll::scroll).flatten())
+            .await
+            .unwrap_or_else(|error| Err(format!("Scroll tool panicked: {error}")));
         as_call_result(result, audit)
     }
 
     #[tool(
         name = "Move",
-        description = "Moves mouse cursor to coordinates [x, y] or passing a UI element's label/id. Set drag=True to perform a drag-and-drop operation from the current mouse position to the target coordinates, or provide from_loc=[x, y] to make the drag explicit-start and atomic in one tool call. Optional duration controls bounded intermediate movement. Default (drag=False) is a simple cursor move (hover). Provide either loc or label."
+        description = "Needs headed=true. Moves mouse cursor to coordinates [x, y] or passing a UI element's id (label). Set drag=True to perform a drag-and-drop operation from the current mouse position to the target coordinates, or provide from_loc=[x, y] to make the drag explicit-start and atomic in one tool call. Optional duration controls bounded intermediate movement. Default (drag=False) is a simple cursor move (hover). Provide either loc or label."
     )]
     async fn move_tool(
         &self,
-        Parameters(params): Parameters<MoveParams>,
+        Parameters(params): Parameters<Headed<MoveParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("Move");
         let result =
-            tokio::task::spawn_blocking(move || with_input_lock(|| move_mouse::move_mouse(params)))
+            tokio::task::spawn_blocking(move || params.run(move_mouse::move_mouse).flatten())
                 .await
                 .unwrap_or_else(|error| Err(format!("Move tool panicked: {error}")));
         as_call_result(result, audit)
@@ -220,48 +269,46 @@ impl WindowsOperationCliServer {
 
     #[tool(
         name = "Shortcut",
-        description = "Executes keyboard shortcuts using key combinations separated by +. Examples: \"ctrl+c\" (copy), \"ctrl+v\" (paste), \"alt+tab\" (switch apps), \"win+r\" (Run dialog), \"win\" (Start menu), \"ctrl+shift+esc\" (Task Manager). Since + separates keys, the plus and minus keys have names: \"ctrl+plus\" zooms in. Use for quick actions and system commands."
+        description = "Needs headed=true; look for a menu item or button to use with InvokeElement first. Executes keyboard shortcuts using key combinations separated by +. Examples: \"ctrl+c\" (copy), \"ctrl+v\" (paste), \"alt+tab\" (switch apps), \"win+r\" (Run dialog), \"win\" (Start menu), \"ctrl+shift+esc\" (Task Manager). Since + separates keys, the plus and minus keys have names: \"ctrl+plus\" zooms in."
     )]
     async fn shortcut(
         &self,
-        Parameters(params): Parameters<ShortcutParams>,
+        Parameters(params): Parameters<Headed<ShortcutParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("Shortcut");
-        let result =
-            tokio::task::spawn_blocking(move || with_input_lock(|| shortcut::shortcut(params)))
-                .await
-                .unwrap_or_else(|error| Err(format!("Shortcut tool panicked: {error}")));
+        let result = tokio::task::spawn_blocking(move || params.run(shortcut::shortcut).flatten())
+            .await
+            .unwrap_or_else(|error| Err(format!("Shortcut tool panicked: {error}")));
         as_call_result(result, audit)
     }
 
     #[tool(
         name = "MultiSelect",
-        description = "Selects multiple items such as files, folders, or checkboxes if press_ctrl=True, or performs multiple clicks if False. Pass locs (list of coordinates) or labels (list of UI element labels/ids)."
+        description = "Selects multiple items such as files, folders, or checkboxes, adding to the selection if press_ctrl=True (default) and replacing it if False. Pass locs (list of coordinates) or labels (list of UI element ids). Goes through UI Automation unless headed=true, which clicks with the mouse."
     )]
     async fn multi_select(
         &self,
-        Parameters(params): Parameters<MultiSelectParams>,
+        Parameters(params): Parameters<Headed<MultiSelectParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("MultiSelect");
-        let result = tokio::task::spawn_blocking(move || {
-            with_input_lock(|| multi_select::multi_select(params))
-        })
-        .await
-        .unwrap_or_else(|error| Err(format!("MultiSelect tool panicked: {error}")));
+        let result =
+            tokio::task::spawn_blocking(move || params.run(multi_select::multi_select).flatten())
+                .await
+                .unwrap_or_else(|error| Err(format!("MultiSelect tool panicked: {error}")));
         as_call_result(result, audit)
     }
 
     #[tool(
         name = "MultiEdit",
-        description = "Enters text into multiple input fields at specified coordinates locs=[[x,y,text], ...] or using labels=[[label,text], ...]. Provide either locs or labels. In background mode (WINDOWS_MCP_BACKGROUND=1 or a locked session) only labels are accepted."
+        description = "Replaces the text of multiple input fields at specified coordinates locs=[[x,y,text], ...] or using labels=[[label,text], ...]. Goes through UI Automation and reads each field back unless headed=true, which clicks and types."
     )]
     async fn multi_edit(
         &self,
-        Parameters(params): Parameters<MultiEditParams>,
+        Parameters(params): Parameters<Headed<MultiEditParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("MultiEdit");
         let result =
-            tokio::task::spawn_blocking(move || with_input_lock(|| multi_edit::multi_edit(params)))
+            tokio::task::spawn_blocking(move || params.run(multi_edit::multi_edit).flatten())
                 .await
                 .unwrap_or_else(|error| Err(format!("MultiEdit tool panicked: {error}")));
         as_call_result(result, audit)
@@ -346,7 +393,7 @@ impl WindowsOperationCliServer {
 
     #[tool(
         name = "Snapshot",
-        description = "Captures desktop state and a structured UI accessibility map. UI tree scanning defaults to the foreground window; use window for one fuzzy title match or scope=all for whole-desktop discovery. Element lines include generation-scoped ids and supported actions for InvokeElement. use_vision=true adds an annotated screenshot. timeout_ms (range 100-30000) is a soft UIA scan budget; slow provider calls may overrun it (reported in the response); it defaults to 2000 for a single window and 8000 for scope=all, which has every window to walk.",
+        description = "Captures desktop state and a structured UI accessibility map. UI tree scanning defaults to the foreground window; use window for one fuzzy title match or scope=all for whole-desktop discovery. Element lines include generation-scoped ids and supported actions for InvokeElement. use_vision=true adds an annotated screenshot. To keep the response small, start with summary=true, then narrow with find (text in name or automation id) and/or role (control type). timeout_ms (range 100-30000) is a soft UIA scan budget; slow provider calls may overrun it (reported in the response); it defaults to 2000 for a single window and 8000 for scope=all, which has every window to walk.",
         annotations(read_only_hint = true, destructive_hint = false)
     )]
     async fn snapshot(
@@ -450,14 +497,14 @@ impl WindowsOperationCliServer {
 
     #[tool(
         name = "App",
-        description = "Open/start/launch applications and manage windows. Four modes: 'launch' (opens an application by Start Menu name and waits for its window), 'launch_executable' (launches one executable path with separated argv and optional cwd), 'resize' (adjusts a named or active window), and 'switch' (brings a specific window into focus). Set snapshot=true (launch/switch/resize) to get the foreground window's Snapshot, element ids included, in the same response instead of calling Snapshot next."
+        description = "Open/start/launch applications and manage windows. Four modes: 'launch' (opens an application by Start Menu name and waits for its window), 'launch_executable' (launches one executable path with separated argv and optional cwd), 'resize' (adjusts a named or active window), and 'switch' (brings a specific window into focus; needs headed=true, and is not needed for the other tools, which work on windows in the background). A launched window opens behind the user's unless headed=true. Set snapshot=true (launch/switch/resize) to get the window's Snapshot, element ids included, in the same response instead of calling Snapshot next."
     )]
     async fn app(
         &self,
-        Parameters(params): Parameters<AppParams>,
+        Parameters(params): Parameters<Headed<AppParams>>,
     ) -> Result<CallToolResult, McpError> {
         let audit = begin_tool!("App");
-        let result = tokio::task::spawn_blocking(move || with_input_lock(|| app::app(params)))
+        let result = tokio::task::spawn_blocking(move || params.run(app::app).flatten())
             .await
             .unwrap_or_else(|e| Err(format!("App tool panicked: {e}")));
         audit.finish(result.is_ok());
@@ -542,6 +589,12 @@ impl WindowsOperationCliServer {
 // so the server would otherwise report itself as "rmcp".
 #[tool_handler(
     name = "windows-operation-cli",
-    instructions = "Windows desktop automation MCP server."
+    instructions = "Windows desktop automation MCP server. It works in the background: tools act through \
+                    UI Automation, without moving the mouse, pressing keys or taking focus from the \
+                    person at the computer. Work like this: Snapshot with window=<title> (summary, \
+                    find or role keep it short), then InvokeElement or Type with the ids it lists, \
+                    with wait_for when a result takes time. Windows need not be in front. Pass \
+                    headed=true only for what has no such route, and only when the user agreed to \
+                    it. When an error says the action may have taken effect, look before repeating."
 )]
 impl ServerHandler for WindowsOperationCliServer {}

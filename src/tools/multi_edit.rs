@@ -5,7 +5,9 @@ use rmcp::schemars;
 use serde::Deserialize;
 
 use crate::params::ListOrString;
-use crate::tools::support::InputTarget;
+use crate::semantic::{self, PointTarget};
+use crate::state::ElementNode;
+use crate::tools::support::{InputTarget, describe_node, resolve_label_value};
 use crate::tools::typing::{self, CaretPosition};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -13,7 +15,7 @@ pub struct MultiEditParams {
     /// Coordinates and text to type: `[[x, y, text], ...]`. Provide `locs`
     /// and/or `labels`.
     pub locs: Option<ListOrString<(i32, i32, String)>>,
-    /// UI element labels/ids and text to type: `[[label, text], ...]`.
+    /// UI element ids and text to type: `[[id, text], ...]`.
     /// Provide `locs` and/or `labels`.
     pub labels: Option<ListOrString<(i64, String)>>,
 }
@@ -93,39 +95,45 @@ pub fn multi_edit(params: MultiEditParams) -> Result<String, String> {
     Ok(format!("Multi-edited elements at: {}", elements.join(", ")))
 }
 
-/// Background-mode `MultiEdit`: replaces each labelled field's value through
-/// UI Automation. Coordinates are refused, since they need a click.
+/// Background-mode `MultiEdit`: replaces each field's value through UI
+/// Automation. Every field is found before the first one is written.
 fn multi_edit_in_background(params: MultiEditParams) -> Result<String, String> {
-    if params.locs.is_some() {
-        return Err(
-            "Background mode edits through UI Automation, which needs labels from Snapshot; \
-             locs coordinates would need mouse and keyboard input."
-                .to_string(),
-        );
-    }
+    let locs = params
+        .locs
+        .map(ListOrString::into_list)
+        .transpose()?
+        .unwrap_or_default();
     let labels = params
         .labels
         .map(ListOrString::into_list)
         .transpose()?
         .unwrap_or_default();
-    if labels.is_empty() {
+    let total = locs.len() + labels.len();
+    if total == 0 {
         return Err("At least one loc or label entry must be provided.".to_string());
     }
-    let total = labels.len();
-    let nodes = labels
-        .iter()
-        .map(|(label, _)| crate::tools::support::resolve_label_value(*label))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("Completed 0 of {total} edits: {error}"))?;
-    let mut elements = Vec::with_capacity(total);
-    for (index, (node, (label, text))) in nodes.iter().zip(&labels).enumerate() {
-        let report = typing::set_value_report(node, text, crate::uia::ValueEdit::Replace)
+    let mut fields: Vec<(ElementNode, String)> = Vec::with_capacity(total);
+    let targets = locs
+        .into_iter()
+        .map(|(x, y, text)| (semantic::node_at_point(x, y, PointTarget::Text), text))
+        .chain(
+            labels
+                .into_iter()
+                .map(|(label, text)| (resolve_label_value(label), text)),
+        );
+    for (node, text) in targets {
+        let node = node.map_err(|error| format!("Completed 0 of {total} edits: {error}"))?;
+        fields.push((node, text));
+    }
+    let mut lines = Vec::with_capacity(total);
+    for (index, (node, text)) in fields.iter().enumerate() {
+        let report = typing::set_value_report(node, text, semantic::ValueEdit::Replace)
             .map_err(|error| format!("Completed {index} of {total} edits: {error}"))?;
-        elements.push(format!("element {label}: {report}"));
+        lines.push(format!("{}: {report}", describe_node(node)));
     }
     Ok(format!(
-        "Multi-edited (background mode) {}",
-        elements.join(", ")
+        "Multi-edited (background mode):\n{}",
+        lines.join("\n")
     ))
 }
 
