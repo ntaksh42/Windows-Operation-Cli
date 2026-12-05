@@ -15,9 +15,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-use windows_operation_cli::input_sim;
-use windows_operation_cli::params::ListOrString;
-use windows_operation_cli::tools::click::{ClickButton, ClickParams, click};
+use desktop_operation::input_sim;
+use desktop_operation::params::ListOrString;
+use desktop_operation::tools::click::{ClickButton, ClickParams, click};
 
 static LEFT_DOWN: AtomicU32 = AtomicU32::new(0);
 static RIGHT_DOWN: AtomicU32 = AtomicU32::new(0);
@@ -76,7 +76,7 @@ impl Probe {
     fn try_open() -> Option<Self> {
         unsafe {
             let instance = GetModuleHandleW(None).ok()?;
-            let class = w!("WindowsOperationCliClickProbe");
+            let class = w!("DesktopOperationClickProbe");
             let descriptor = WNDCLASSW {
                 // CS_DBLCLKS is what makes Windows synthesise
                 // WM_LBUTTONDBLCLK; without it a double click arrives as two

@@ -11,10 +11,10 @@ mod harness;
 
 use std::time::Duration;
 
+use desktop_operation::tools::record::{RecordParams, record};
 use harness::{TestApp, desktop_lock};
 use image::AnimationDecoder;
 use image::codecs::gif::GifDecoder;
-use windows_operation_cli::tools::record::{RecordParams, record};
 
 fn params(action: &str, path: Option<&std::path::Path>) -> RecordParams {
     RecordParams {
@@ -168,7 +168,7 @@ fn a_window_recording_shows_that_window() {
 fn window_and_display_cannot_be_combined() {
     let mut start = params("start", None);
     start.window = Some("anything".to_string());
-    start.display = Some(windows_operation_cli::params::ListOrString::List(vec![0]));
+    start.display = Some(desktop_operation::params::ListOrString::List(vec![0]));
     let error = record(start).unwrap_err();
     assert!(error.contains("display"), "{error}");
 }

@@ -19,7 +19,7 @@ pub struct McpServer {
 
 impl McpServer {
     pub fn spawn(disabled_tools: &str) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_windows-operation-cli"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_desktop-operation"))
             .env("WINDOWS_MCP_DISABLED_TOOLS", disabled_tools)
             .env("WINDOWS_MCP_INPUT_OVERLAY", "0")
             .env_remove("WINDOWS_MCP_AUDIT_LOG")

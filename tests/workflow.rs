@@ -15,13 +15,13 @@ use std::time::Duration;
 
 use harness::{BUTTON_TEXT, CHECKBOX_TEXT, Event, LIST_ITEMS, TestApp, desktop_lock, layout};
 
-use windows_operation_cli::params::{BoolOrString, ListOrString};
-use windows_operation_cli::state::{self, ElementNode};
-use windows_operation_cli::tools::click::{ClickParams, click};
-use windows_operation_cli::tools::invoke_element::{InvokeElementParams, invoke_element};
-use windows_operation_cli::tools::snapshot::{SnapshotParams, snapshot};
-use windows_operation_cli::tools::typing::{TypeParams, type_text};
-use windows_operation_cli::tools::wait_for::{WaitForParams, wait_for};
+use desktop_operation::params::{BoolOrString, ListOrString};
+use desktop_operation::state::{self, ElementNode};
+use desktop_operation::tools::click::{ClickParams, click};
+use desktop_operation::tools::invoke_element::{InvokeElementParams, invoke_element};
+use desktop_operation::tools::snapshot::{SnapshotParams, snapshot};
+use desktop_operation::tools::typing::{TypeParams, type_text};
+use desktop_operation::tools::wait_for::{WaitForParams, wait_for};
 
 const SETTLE: Duration = Duration::from_secs(5);
 

@@ -7,10 +7,10 @@
 
 #![cfg(target_os = "windows")]
 
-use windows_operation_cli::input_sim;
-use windows_operation_cli::params::ListOrString;
-use windows_operation_cli::tools::click::{ClickParams, click};
-use windows_operation_cli::tools::move_mouse::{MoveParams, move_mouse};
+use desktop_operation::input_sim;
+use desktop_operation::params::ListOrString;
+use desktop_operation::tools::click::{ClickParams, click};
+use desktop_operation::tools::move_mouse::{MoveParams, move_mouse};
 
 /// The desktop's bounds, as the input layer sees them.
 fn virtual_screen() -> (i32, i32, i32, i32) {

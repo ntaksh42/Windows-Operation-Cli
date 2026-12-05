@@ -2265,16 +2265,13 @@ window \"Calc\"
         let windows = vec![
             snapshot_window(
                 1,
-                "ntaksh42/Windows-Operation-Cli および他 6 ページ - 個人 - Microsoft Edge",
+                "ntaksh42/desktop-operation および他 6 ページ - 個人 - Microsoft Edge",
             ),
             snapshot_window(2, "Microsoft PC Manager"),
         ];
-        let options = ScanOptions::resolve(
-            None,
-            Some("ntaksh42/Windows-Operation-Cli".to_string()),
-            None,
-        )
-        .unwrap();
+        let options =
+            ScanOptions::resolve(None, Some("ntaksh42/desktop-operation".to_string()), None)
+                .unwrap();
         let selected = select_scan_targets(&options, None, &windows).unwrap();
         assert_eq!(selected.first().map(|w| w.handle), Some(1));
     }

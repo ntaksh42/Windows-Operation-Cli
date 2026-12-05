@@ -17,7 +17,7 @@ mod harness;
 
 use harness::{TestApp, desktop_lock};
 
-use windows_operation_cli::tools::snapshot::{self, SnapshotParams};
+use desktop_operation::tools::snapshot::{self, SnapshotParams};
 
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
@@ -43,7 +43,7 @@ fn a_snapshot_taken_at_once_still_finds_the_new_windows_controls() {
     // Succeeding is not enough: the scan must cover the new window, not fall
     // back to some other window that was already enumerable.
     snapshot::snapshot(&SnapshotParams::default()).expect("Snapshot failed right after launch");
-    let state = windows_operation_cli::state::current_state().expect("no desktop state published");
+    let state = desktop_operation::state::current_state().expect("no desktop state published");
     let found = state
         .interactive_nodes
         .iter()

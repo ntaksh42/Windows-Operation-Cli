@@ -16,10 +16,10 @@ use std::time::Duration;
 
 use harness::{BUTTON_TEXT, Event, TestApp, desktop_lock};
 
-use windows_operation_cli::params::ListOrString;
-use windows_operation_cli::state::{self, ElementNode};
-use windows_operation_cli::tools::click::{self, ClickParams};
-use windows_operation_cli::tools::snapshot::{self, SnapshotParams};
+use desktop_operation::params::ListOrString;
+use desktop_operation::state::{self, ElementNode};
+use desktop_operation::tools::click::{self, ClickParams};
+use desktop_operation::tools::snapshot::{self, SnapshotParams};
 
 /// Captures the harness window and returns its elements.
 fn snapshot_app(app: &TestApp) -> Vec<ElementNode> {
@@ -89,7 +89,7 @@ fn a_minimized_owner_is_rejected_rather_than_clicked_offscreen() {
     app.minimize();
     assert!(
         app.wait_until(Duration::from_secs(3), || {
-            windows_operation_cli::window::is_minimized(app.hwnd())
+            desktop_operation::window::is_minimized(app.hwnd())
         }),
         "the window never minimized"
     );

@@ -51,10 +51,10 @@ fn the_window_reports_the_events_tests_assert_on() {
 
     app.drain_events();
     let (x, y) = app.center_of(layout::BUTTON);
-    windows_operation_cli::input_sim::click_once(
+    desktop_operation::input_sim::click_once(
         x,
         y,
-        windows_operation_cli::input_sim::MouseButton::Left,
+        desktop_operation::input_sim::MouseButton::Left,
         Duration::from_millis(50),
     )
     .expect("click injection failed");

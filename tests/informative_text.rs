@@ -14,11 +14,11 @@ use std::time::Duration;
 
 use harness::{BUTTON_TEXT, STATUS_TEXT, TestApp, desktop_lock};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, capture};
-use windows_operation_cli::tools::wait_for::{WaitForParams, wait_for};
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::snapshot::{SnapshotParams, capture};
+use desktop_operation::tools::wait_for::{WaitForParams, wait_for};
 
-fn capture_app(app: &TestApp) -> windows_operation_cli::tools::snapshot::SnapshotResult {
+fn capture_app(app: &TestApp) -> desktop_operation::tools::snapshot::SnapshotResult {
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
     capture(&SnapshotParams {
@@ -98,7 +98,7 @@ fn a_whole_desktop_sweep_skips_informative_text() {
         .expect("the test window never reached the foreground");
 
     let swept = capture(&SnapshotParams {
-        scope: Some(windows_operation_cli::tools::snapshot::SnapshotScope::All),
+        scope: Some(desktop_operation::tools::snapshot::SnapshotScope::All),
         use_vision: Some(BoolOrString::Bool(false)),
         timeout_ms: Some(30_000),
         ..Default::default()
@@ -135,7 +135,7 @@ fn a_whole_desktop_sweep_completes_within_its_default_budget() {
         .expect("the test window never reached the foreground");
 
     let result = capture(&SnapshotParams {
-        scope: Some(windows_operation_cli::tools::snapshot::SnapshotScope::All),
+        scope: Some(desktop_operation::tools::snapshot::SnapshotScope::All),
         use_vision: Some(BoolOrString::Bool(false)),
         ..Default::default()
     })

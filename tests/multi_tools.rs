@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use harness::{LIST_ITEMS, TestApp, desktop_lock, layout};
 
-use windows_operation_cli::params::ListOrString;
-use windows_operation_cli::tools::multi_edit::{MultiEditParams, multi_edit};
-use windows_operation_cli::tools::multi_select::{MultiSelectParams, multi_select};
+use desktop_operation::params::ListOrString;
+use desktop_operation::tools::multi_edit::{MultiEditParams, multi_edit};
+use desktop_operation::tools::multi_select::{MultiSelectParams, multi_select};
 
 const SETTLE: Duration = Duration::from_secs(5);
 

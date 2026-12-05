@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use harness::{BUTTON_TEXT, TestApp, desktop_lock};
 
-use windows_operation_cli::params::{BoolOrString, ListOrString};
-use windows_operation_cli::tools::app::{AppMode, AppParams, app};
-use windows_operation_cli::window;
+use desktop_operation::params::{BoolOrString, ListOrString};
+use desktop_operation::tools::app::{AppMode, AppParams, app};
+use desktop_operation::window;
 
 fn params(mode: AppMode) -> AppParams {
     AppParams {

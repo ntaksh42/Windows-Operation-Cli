@@ -12,13 +12,13 @@ use std::time::Duration;
 
 use harness::{BUTTON_TEXT, MODAL_BUTTON_TEXT, MODAL_TITLE, TestApp, desktop_lock};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, SnapshotResult, capture};
-use windows_operation_cli::window;
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::snapshot::{SnapshotParams, SnapshotResult, capture};
+use desktop_operation::window;
 
 fn capture_desktop() -> SnapshotResult {
     capture(&SnapshotParams {
-        scope: Some(windows_operation_cli::tools::snapshot::SnapshotScope::All),
+        scope: Some(desktop_operation::tools::snapshot::SnapshotScope::All),
         use_vision: Some(BoolOrString::Bool(false)),
         timeout_ms: Some(20_000),
         ..Default::default()

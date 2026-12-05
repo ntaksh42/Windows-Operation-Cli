@@ -101,10 +101,10 @@ fn text_succeeded(message: &str) -> bool {
 
 /// MCP server exposing Windows desktop automation tools.
 #[derive(Debug, Clone)]
-pub struct WindowsOperationCliServer;
+pub struct DesktopOperationServer;
 
 #[tool_router]
-impl WindowsOperationCliServer {
+impl DesktopOperationServer {
     #[tool(
         name = "InvokeElement",
         description = "Acts on UI element ids from the most recent Snapshot through UI Automation: no mouse, no keyboard, no focus, and it works on windows behind others or minimized. Prefer it over Click. action defaults to auto (press, select, toggle or expand, whichever the element offers); check, uncheck, expand and collapse do nothing when the element is already so. Pass element_ids to act on several in order in one call (e.g. calculator buttons 8, multiply, 9, equals). The response gives the state read back, any window that opened, and the text the window now shows that it did not show at the last Snapshot, so a follow-up Snapshot is only needed for new element ids; set report_text=false to skip that read. wait_for / wait_for_gone wait for a result in the same call. When it fails, elements[].sent (yes/no/unknown) says which actions reached the application: repeat only those with no. Other applications can be acted on while one call waits."
@@ -592,7 +592,7 @@ impl WindowsOperationCliServer {
 // bakes in `env!("CARGO_CRATE_NAME")` from rmcp's own build, not this crate's,
 // so the server would otherwise report itself as "rmcp".
 #[tool_handler(
-    name = "windows-operation-cli",
+    name = "desktop-operation",
     instructions = "Windows desktop automation MCP server. It works in the background: tools act through \
                     UI Automation, without moving the mouse, pressing keys or taking focus from the \
                     person at the computer. Work like this: Snapshot with window=<title> (summary, \
@@ -601,4 +601,4 @@ impl WindowsOperationCliServer {
                     headed=true only for what has no such route, and only when the user agreed to \
                     it. When an error says the action may have taken effect, look before repeating."
 )]
-impl ServerHandler for WindowsOperationCliServer {}
+impl ServerHandler for DesktopOperationServer {}

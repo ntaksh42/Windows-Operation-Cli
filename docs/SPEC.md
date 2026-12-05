@@ -1,4 +1,4 @@
-# Windows-Operation-Cli — ツール仕様書（Python 版 Windows-MCP から抽出）
+# desktop-operation — ツール仕様書（Python 版 Windows-MCP から抽出）
 
 Rust 再実装の基準仕様。元実装: E:\Windows-MCP\src\windows_mcp\
 
@@ -317,7 +317,7 @@ Rust では windows crate の WinRT (Windows.UI.Notifications) 直呼びで可�
 | max_duration | int | 30（1–60 秒。到達で自動停止。start のみ） |
 | display | [int]? | null（Screenshot と同じ。start のみ） |
 | window | string? | null（Screenshot と同じ。display と排他。start のみ） |
-| path | string? | `%TEMP%\windows-operation-cli\record-YYYYMMDD-HHMMSS.gif`（絶対パス・既存ファイルは拒否。start のみ） |
+| path | string? | `%TEMP%\desktop-operation\record-YYYYMMDD-HHMMSS.gif`（絶対パス・既存ファイルは拒否。start のみ） |
 
 - start: 最初のフレームを呼び出し側で撮って検証し、以降は背景スレッドで撮りながら 1 フレームずつ GIF に書く（メモリは録画時間に比例しない）。同時に走る録画は 1 つ。
 - 出力は 1280x720 に収まるよう縮小（`WINDOWS_MCP_SCREENSHOT_SCALE` も効く）。マウスカーソルは映らない。

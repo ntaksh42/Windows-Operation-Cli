@@ -4,8 +4,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 
-use windows_operation_cli::server::WindowsOperationCliServer;
-use windows_operation_cli::{apps, background, tool_policy};
+use desktop_operation::server::DesktopOperationServer;
+use desktop_operation::{apps, background, tool_policy};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -19,7 +19,7 @@ async fn main() -> Result<()> {
     if !tool_policy::tool_is_disabled("App") {
         apps::prefetch_start_apps();
     }
-    let service = WindowsOperationCliServer.serve(stdio()).await?;
+    let service = DesktopOperationServer.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
 }

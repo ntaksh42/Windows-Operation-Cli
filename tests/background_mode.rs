@@ -11,14 +11,14 @@ use std::time::Duration;
 
 use harness::{TestApp, desktop_lock};
 
-use windows_operation_cli::input_sim;
-use windows_operation_cli::params::{BoolOrString, ListOrString};
-use windows_operation_cli::state::{self, ElementNode};
-use windows_operation_cli::tools::click::{self, ClickButton, ClickParams};
-use windows_operation_cli::tools::multi_edit::{self, MultiEditParams};
-use windows_operation_cli::tools::scroll::{self, ScrollParams};
-use windows_operation_cli::tools::snapshot::{self, SnapshotParams};
-use windows_operation_cli::tools::typing::{self, CaretPosition, TypeParams};
+use desktop_operation::input_sim;
+use desktop_operation::params::{BoolOrString, ListOrString};
+use desktop_operation::state::{self, ElementNode};
+use desktop_operation::tools::click::{self, ClickButton, ClickParams};
+use desktop_operation::tools::multi_edit::{self, MultiEditParams};
+use desktop_operation::tools::scroll::{self, ScrollParams};
+use desktop_operation::tools::snapshot::{self, SnapshotParams};
+use desktop_operation::tools::typing::{self, CaretPosition, TypeParams};
 
 const SETTLE: Duration = Duration::from_secs(5);
 

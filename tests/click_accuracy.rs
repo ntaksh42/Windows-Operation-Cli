@@ -105,7 +105,7 @@ fn click_lands_within_two_pixels() {
     let thread = std::thread::spawn(move || unsafe {
         let module = GetModuleHandleW(None).unwrap();
         let instance = HINSTANCE(module.0);
-        let class_name = w!("WindowsOperationCliClickAccuracyTest");
+        let class_name = w!("DesktopOperationClickAccuracyTest");
         let class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,

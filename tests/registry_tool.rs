@@ -6,12 +6,12 @@
 
 #![cfg(target_os = "windows")]
 
-use windows_operation_cli::tools::registry::{
+use desktop_operation::tools::registry::{
     RegistryMode, RegistryParams, RegistryValueType, registry,
 };
 
 /// Everything these tests write lives under this one key.
-const SCRATCH_ROOT: &str = r"Software\WindowsOperationCliTest";
+const SCRATCH_ROOT: &str = r"Software\DesktopOperationTest";
 
 /// A key under HKCU that is removed when the test ends.
 struct Scratch {
@@ -69,7 +69,7 @@ fn call(
 }
 
 #[test]
-#[ignore = "writes to HKCU\\Software\\WindowsOperationCliTest; run with --ignored"]
+#[ignore = "writes to HKCU\\Software\\DesktopOperationTest; run with --ignored"]
 fn a_written_value_reads_back() {
     let scratch = Scratch::new("RoundTrip");
 
@@ -101,7 +101,7 @@ fn a_written_value_reads_back() {
 /// A DWORD has to come back as a number, not as the string that was passed
 /// in — the type parameter is the whole point of `set`.
 #[test]
-#[ignore = "writes to HKCU\\Software\\WindowsOperationCliTest; run with --ignored"]
+#[ignore = "writes to HKCU\\Software\\DesktopOperationTest; run with --ignored"]
 fn a_dword_keeps_its_type() {
     let scratch = Scratch::new("Dword");
 
@@ -124,7 +124,7 @@ fn a_dword_keeps_its_type() {
 
 /// `list` has to show the values that were written under the key.
 #[test]
-#[ignore = "writes to HKCU\\Software\\WindowsOperationCliTest; run with --ignored"]
+#[ignore = "writes to HKCU\\Software\\DesktopOperationTest; run with --ignored"]
 fn list_shows_the_values_under_a_key() {
     let scratch = Scratch::new("Listing");
 
@@ -155,7 +155,7 @@ fn list_shows_the_values_under_a_key() {
 /// Deleting has to remove the value, and reading it afterwards has to fail
 /// rather than return a stale one.
 #[test]
-#[ignore = "writes to HKCU\\Software\\WindowsOperationCliTest; run with --ignored"]
+#[ignore = "writes to HKCU\\Software\\DesktopOperationTest; run with --ignored"]
 fn a_deleted_value_is_gone() {
     let scratch = Scratch::new("Deletion");
 
@@ -197,7 +197,7 @@ fn a_deleted_value_is_gone() {
 fn a_missing_key_is_reported() {
     let response = call(
         RegistryMode::Get,
-        "HKCU:\\Software\\WindowsOperationCliTest\\NoSuchKeyAnywhere",
+        "HKCU:\\Software\\DesktopOperationTest\\NoSuchKeyAnywhere",
         Some("Whatever"),
         None,
         RegistryValueType::String,

@@ -8,7 +8,7 @@
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use windows_operation_cli::tools::process::{ProcessMode, ProcessParams, SortBy, process};
+use desktop_operation::tools::process::{ProcessMode, ProcessParams, SortBy, process};
 
 /// A sleeping helper process that sits idle until the test kills it.
 struct Victim(Child);

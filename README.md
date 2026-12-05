@@ -1,4 +1,4 @@
-# Windows-Operation-Cli
+# desktop-operation
 
 Windows desktop automation MCP server (Rust).
 
@@ -13,8 +13,9 @@ Releases:
 
 Rust is only needed to *build* the binary, never to run it: the compiled exe
 links against the Win32 and UI Automation APIs that ship with Windows, so there
-is no separate runtime to install. Use `-Version v0.1.0` to pin a release
-instead of taking the latest.
+is no separate runtime to install. Use `-Version v0.3.0` to pin a release
+instead of taking the latest. The `windows-operation-cli` release archives
+install using their original executable, skill, and MCP registration names.
 
 To build from source instead (requires Rust and the MSVC toolchain):
 
@@ -22,9 +23,9 @@ To build from source instead (requires Rust and the MSVC toolchain):
 ./install.ps1
 ```
 
-Either way the installer copies the binary to
-`%LOCALAPPDATA%\Programs\windows-operation-cli`, installs the bundled skill
-(`.claude/skills/windows-operation-cli`) to `%USERPROFILE%\.claude\skills` so it
+For builds of `desktop-operation`, the installer copies the binary to
+`%LOCALAPPDATA%\Programs\desktop-operation`, installs the bundled skill
+(`.claude/skills/desktop-operation`) to `%USERPROFILE%\.claude\skills` so it
 loads in every project, and registers the MCP server in Claude Code's
 user-scope configuration (`claude mcp add --scope user`). Pass `-SkipBuild` to
 reuse an existing `target\release` binary.
@@ -32,7 +33,7 @@ reuse an existing `target\release` binary.
 ## Release
 
 Pushing a `v*` tag builds on Windows and publishes
-`windows-operation-cli-windows-x64.zip` (binary + skill + installer) to GitHub
+`desktop-operation-windows-x64.zip` (binary + skill + installer) to GitHub
 Releases, which is what `-FromRelease` downloads.
 
 ```powershell

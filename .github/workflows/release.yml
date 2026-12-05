@@ -54,15 +54,15 @@ jobs:
     - name: Stage archive
       shell: pwsh
       run: |
-        $stage = 'dist/windows-operation-cli'
+        $stage = 'dist/desktop-operation'
         New-Item -ItemType Directory -Force -Path $stage | Out-Null
-        Copy-Item 'target/release/windows-operation-cli.exe' $stage
+        Copy-Item 'target/release/desktop-operation.exe' $stage
         Copy-Item 'install.ps1' $stage
         Copy-Item 'README.md' $stage
-        $skill = Join-Path $stage 'skills/windows-operation-cli'
+        $skill = Join-Path $stage 'skills/desktop-operation'
         New-Item -ItemType Directory -Force -Path $skill | Out-Null
-        Copy-Item '.claude/skills/windows-operation-cli/*' $skill -Recurse -Force
-        Compress-Archive -Path "$stage/*" -DestinationPath 'dist/windows-operation-cli-windows-x64.zip' -Force
+        Copy-Item '.claude/skills/desktop-operation/*' $skill -Recurse -Force
+        Compress-Archive -Path "$stage/*" -DestinationPath 'dist/desktop-operation-windows-x64.zip' -Force
 
     - name: Publish release
       shell: pwsh
@@ -70,7 +70,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         gh release create '${{ steps.tag.outputs.tag }}' `
-          'dist/windows-operation-cli-windows-x64.zip' `
+          'dist/desktop-operation-windows-x64.zip' `
           --repo '${{ github.repository }}' `
           --title '${{ steps.tag.outputs.tag }}' `
           --generate-notes

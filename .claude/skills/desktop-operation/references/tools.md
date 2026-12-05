@@ -61,7 +61,7 @@ Records the screen, displays, or one window to an animated GIF. Two calls: `star
 | max_duration | int | 30 | 1-60 seconds; the recording ends by itself here; start only |
 | display | [int]? | null | same as Screenshot; start only |
 | window | string? | null | same as Screenshot, even when covered; incompatible with `display`; start only |
-| path | string? | `%TEMP%\windows-operation-cli\record-<timestamp>.gif` | absolute; an existing file is refused; start only |
+| path | string? | `%TEMP%\desktop-operation\record-<timestamp>.gif` | absolute; an existing file is refused; start only |
 
 `stop` returns the saved path, GIF size, frame count, duration and file size. The GIF is downscaled to fit 1280x720, has no mouse cursor, and merges unchanged frames, so an idle stretch costs no space. One recording at a time. A `Recording Warning:` line means every frame was black — see the `Screenshot Warning` note above.
 

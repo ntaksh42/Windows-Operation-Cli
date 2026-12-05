@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use harness::{TestApp, desktop_lock, layout};
 
-use windows_operation_cli::input_sim;
-use windows_operation_cli::tools::shortcut::{ShortcutParams, shortcut};
-use windows_operation_cli::tools::typing::{CaretPosition, type_at};
+use desktop_operation::input_sim;
+use desktop_operation::tools::shortcut::{ShortcutParams, shortcut};
+use desktop_operation::tools::typing::{CaretPosition, type_at};
 
 const SETTLE: Duration = Duration::from_secs(5);
 

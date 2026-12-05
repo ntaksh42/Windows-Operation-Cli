@@ -19,7 +19,10 @@ fn mcp_contract_reports_failures_and_rejects_invalid_requests() {
 
     let initialize = server.initialize();
     assert!(initialize.get("error").is_none(), "{initialize}");
-    assert!(initialize["result"].is_object(), "{initialize}");
+    assert_eq!(
+        initialize["result"]["serverInfo"]["name"], "desktop-operation",
+        "{initialize}"
+    );
 
     let tools = server.request(2, "tools/list", json!({}));
     let listed = tools["result"]["tools"].as_array().expect("tools array");

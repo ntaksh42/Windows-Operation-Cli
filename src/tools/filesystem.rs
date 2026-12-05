@@ -1345,7 +1345,7 @@ mod tests {
     #[test]
     fn reads_and_writes_requested_text_encoding() {
         let path = std::env::temp_dir().join(format!(
-            "windows-operation-cli-encoding-test-{}.txt",
+            "desktop-operation-encoding-test-{}.txt",
             std::process::id()
         ));
         let encoding = encoding_rs::UTF_16LE;
@@ -1359,7 +1359,7 @@ mod tests {
     #[test]
     fn negative_offset_reads_from_end() {
         let path = std::env::temp_dir().join(format!(
-            "windows-operation-cli-tail-test-{}.txt",
+            "desktop-operation-tail-test-{}.txt",
             std::process::id()
         ));
         fs::write(&path, "one\ntwo\nthree\n").unwrap();
@@ -1371,7 +1371,7 @@ mod tests {
     #[test]
     fn edit_requires_exactly_one_match() {
         let path = std::env::temp_dir().join(format!(
-            "windows-operation-cli-edit-test-{}.txt",
+            "desktop-operation-edit-test-{}.txt",
             std::process::id()
         ));
         fs::write(&path, "alpha\nbeta\n").unwrap();
@@ -1387,7 +1387,7 @@ mod tests {
     #[test]
     fn delete_dry_run_preserves_targets() {
         let dir = std::env::temp_dir().join(format!(
-            "windows-operation-cli-delete-test-{}",
+            "desktop-operation-delete-test-{}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();
@@ -1401,7 +1401,7 @@ mod tests {
     #[test]
     fn content_search_reports_path_and_line() {
         let dir = std::env::temp_dir().join(format!(
-            "windows-operation-cli-search-test-{}",
+            "desktop-operation-search-test-{}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).unwrap();

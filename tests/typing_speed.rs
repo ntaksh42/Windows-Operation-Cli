@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use harness::{TestApp, desktop_lock, layout};
 
-use windows_operation_cli::tools::typing::{CaretPosition, type_at};
+use desktop_operation::tools::typing::{CaretPosition, type_at};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 

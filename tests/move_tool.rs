@@ -15,9 +15,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-use windows_operation_cli::input_sim;
-use windows_operation_cli::params::ListOrString;
-use windows_operation_cli::tools::move_mouse::{MoveParams, move_mouse};
+use desktop_operation::input_sim;
+use desktop_operation::params::ListOrString;
+use desktop_operation::tools::move_mouse::{MoveParams, move_mouse};
 
 /// What the probe window saw during the last drag.
 static SAW_BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
@@ -69,7 +69,7 @@ impl Probe {
     fn try_open() -> Option<Self> {
         unsafe {
             let instance = GetModuleHandleW(None).ok()?;
-            let class = w!("WindowsOperationCliMoveProbe");
+            let class = w!("DesktopOperationMoveProbe");
             let descriptor = WNDCLASSW {
                 lpfnWndProc: Some(probe_proc),
                 hInstance: instance.into(),
@@ -229,7 +229,7 @@ fn a_drag_presses_moves_and_releases() {
     move_mouse(MoveParams {
         loc: Some(ListOrString::List(vec![to.0, to.1])),
         label: None,
-        drag: Some(windows_operation_cli::params::BoolOrString::Bool(true)),
+        drag: Some(desktop_operation::params::BoolOrString::Bool(true)),
         from_loc: Some(ListOrString::List(vec![from.0, from.1])),
         duration: Some(0.3),
     })
@@ -266,7 +266,7 @@ fn a_drag_does_not_leave_the_button_held() {
     move_mouse(MoveParams {
         loc: Some(ListOrString::List(vec![to.0, to.1])),
         label: None,
-        drag: Some(windows_operation_cli::params::BoolOrString::Bool(true)),
+        drag: Some(desktop_operation::params::BoolOrString::Bool(true)),
         from_loc: Some(ListOrString::List(vec![from.0, from.1])),
         duration: None,
     })
@@ -306,7 +306,7 @@ fn an_out_of_range_drag_duration_is_rejected() {
         let error = move_mouse(MoveParams {
             loc: Some(ListOrString::List(vec![100, 100])),
             label: None,
-            drag: Some(windows_operation_cli::params::BoolOrString::Bool(true)),
+            drag: Some(desktop_operation::params::BoolOrString::Bool(true)),
             from_loc: None,
             duration: Some(duration),
         })

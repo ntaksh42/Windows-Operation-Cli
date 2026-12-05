@@ -13,22 +13,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use desktop_operation::params::{BoolOrString, ListOrString};
+use desktop_operation::semantic::ElementAction;
+use desktop_operation::state::{self, ElementNode};
+use desktop_operation::tools::click::{self, ClickButton, ClickParams};
+use desktop_operation::tools::invoke_element::{self, InvokeElementParams};
+use desktop_operation::tools::multi_select::{self, MultiSelectParams};
+use desktop_operation::tools::scroll::{self, ScrollParams};
+use desktop_operation::tools::snapshot::{self, SnapshotParams};
+use desktop_operation::tools::typing::{self, TypeParams};
+use desktop_operation::tools::wait_for::{self, WaitForParams};
+use desktop_operation::{background, window};
 use harness::desktop_lock;
 use harness::mcp::{McpServer, result_text};
 use serde_json::{Value, json};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-use windows_operation_cli::params::{BoolOrString, ListOrString};
-use windows_operation_cli::semantic::ElementAction;
-use windows_operation_cli::state::{self, ElementNode};
-use windows_operation_cli::tools::click::{self, ClickButton, ClickParams};
-use windows_operation_cli::tools::invoke_element::{self, InvokeElementParams};
-use windows_operation_cli::tools::multi_select::{self, MultiSelectParams};
-use windows_operation_cli::tools::scroll::{self, ScrollParams};
-use windows_operation_cli::tools::snapshot::{self, SnapshotParams};
-use windows_operation_cli::tools::typing::{self, TypeParams};
-use windows_operation_cli::tools::wait_for::{self, WaitForParams};
-use windows_operation_cli::{background, window};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 

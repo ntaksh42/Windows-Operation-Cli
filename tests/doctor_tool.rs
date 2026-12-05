@@ -12,11 +12,11 @@
 #[path = "harness/skip.rs"]
 mod skip;
 
+use desktop_operation::capture::{Backend, capture_rect_with_backend, virtual_screen_rect};
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::doctor::doctor;
+use desktop_operation::tools::screenshot::{ScreenshotParams, screenshot};
 use skip::not_checked;
-use windows_operation_cli::capture::{Backend, capture_rect_with_backend, virtual_screen_rect};
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::doctor::doctor;
-use windows_operation_cli::tools::screenshot::{ScreenshotParams, screenshot};
 
 fn report() -> serde_json::Value {
     let json = doctor();
@@ -120,7 +120,7 @@ fn the_monitor_count_matches_the_displays_a_capture_accepts() {
             use_annotation: Some(BoolOrString::Bool(false)),
             width_reference_line: None,
             height_reference_line: None,
-            display: Some(windows_operation_cli::params::ListOrString::List(vec![
+            display: Some(desktop_operation::params::ListOrString::List(vec![
                 index as i32,
             ])),
             window: None,
@@ -134,7 +134,7 @@ fn the_monitor_count_matches_the_displays_a_capture_accepts() {
         use_annotation: Some(BoolOrString::Bool(false)),
         width_reference_line: None,
         height_reference_line: None,
-        display: Some(windows_operation_cli::params::ListOrString::List(vec![
+        display: Some(desktop_operation::params::ListOrString::List(vec![
             count as i32,
         ])),
         window: None,

@@ -12,9 +12,9 @@
 #[path = "harness/skip.rs"]
 mod skip;
 
+use desktop_operation::input_sim;
+use desktop_operation::tools::clipboard::{ClipboardMode, clipboard};
 use skip::not_checked;
-use windows_operation_cli::input_sim;
-use windows_operation_cli::tools::clipboard::{ClipboardMode, clipboard};
 
 /// The clipboard is process-global; these tests must not interleave.
 fn clipboard_lock() -> std::sync::MutexGuard<'static, ()> {

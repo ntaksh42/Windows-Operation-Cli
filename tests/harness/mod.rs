@@ -160,7 +160,7 @@ unsafe extern "system" fn window_proc(
                 // is what `WS_EX_DLGMODALFRAME` plus `EnableWindow(false)`
                 // produces and what UI Automation reports as IsModal.
                 let title = wide(MODAL_TITLE);
-                let class = w!("WindowsOperationCliHarnessModal");
+                let class = w!("DesktopOperationHarnessModal");
                 let modal = CreateWindowExW(
                     WS_EX_DLGMODALFRAME,
                     class,
@@ -314,7 +314,7 @@ pub mod layout {
 
 #[track_caller]
 fn no_window(title: &str) -> ! {
-    let locked = if windows_operation_cli::background::session_locked() {
+    let locked = if desktop_operation::background::session_locked() {
         " because the session is locked"
     } else {
         ""
@@ -398,7 +398,7 @@ impl TestApp {
                 Err(_) => return,
             };
             let instance = HINSTANCE(module.0);
-            let class_name = w!("WindowsOperationCliTestApp");
+            let class_name = w!("DesktopOperationTestApp");
             // The class persists for the process; a second registration is a
             // harmless failure that must not abort the thread.
             let class = WNDCLASSW {
@@ -414,7 +414,7 @@ impl TestApp {
             let modal_class = WNDCLASSW {
                 lpfnWndProc: Some(modal_proc),
                 hInstance: instance,
-                lpszClassName: w!("WindowsOperationCliHarnessModal"),
+                lpszClassName: w!("DesktopOperationHarnessModal"),
                 ..Default::default()
             };
             RegisterClassW(&modal_class);
@@ -721,7 +721,7 @@ impl TestApp {
 
     /// Whether this window appears in the enumeration `Snapshot` scans.
     pub fn is_enumerable(&self) -> bool {
-        windows_operation_cli::window::list_snapshot_windows()
+        desktop_operation::window::list_snapshot_windows()
             .iter()
             .any(|candidate| candidate.handle == self.hwnd)
     }

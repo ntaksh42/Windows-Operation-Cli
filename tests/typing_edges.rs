@@ -14,10 +14,10 @@ use std::time::Duration;
 
 use harness::{TestApp, desktop_lock, layout};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, snapshot};
-use windows_operation_cli::tools::typing::{CaretPosition, TypeParams, type_at, type_text};
-use windows_operation_cli::{state, window};
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::snapshot::{SnapshotParams, snapshot};
+use desktop_operation::tools::typing::{CaretPosition, TypeParams, type_at, type_text};
+use desktop_operation::{state, window};
 
 const SETTLE: Duration = Duration::from_secs(8);
 

@@ -17,9 +17,9 @@ use skip::not_checked;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, SnapshotResult, capture};
-use windows_operation_cli::window;
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::snapshot::{SnapshotParams, SnapshotResult, capture};
+use desktop_operation::window;
 
 fn desktop_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use harness::{BUTTON_TEXT, TestApp, desktop_lock};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, capture, capture_for_polling};
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::snapshot::{SnapshotParams, capture, capture_for_polling};
 
 fn polling_params() -> SnapshotParams {
     SnapshotParams {
@@ -39,7 +39,7 @@ fn the_polling_capture_sees_the_same_elements_and_titles() {
     let polled = capture_for_polling(&polling_params()).expect("polling capture failed");
 
     // The conditions WaitFor evaluates read exactly these.
-    let names = |result: &windows_operation_cli::tools::snapshot::SnapshotResult| {
+    let names = |result: &desktop_operation::tools::snapshot::SnapshotResult| {
         result
             .interactive_nodes
             .iter()
@@ -69,7 +69,7 @@ fn the_polling_capture_sees_the_same_elements_and_titles() {
     // differ between them — a spinner ticking from "⠼ DevDeck" to "⠴ DevDeck"
     // is a different string for the same window, and asserting on the set
     // would make this test fail whenever such an app is open.
-    let titles = |result: &windows_operation_cli::tools::snapshot::SnapshotResult| {
+    let titles = |result: &desktop_operation::tools::snapshot::SnapshotResult| {
         result.window_titles.iter().cloned().collect::<HashSet<_>>()
     };
     assert_eq!(

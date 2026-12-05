@@ -12,10 +12,10 @@ mod harness;
 
 use std::time::Instant;
 
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::snapshot::{SnapshotParams, snapshot};
+use desktop_operation::window;
 use harness::{BUTTON_TEXT, TestApp, desktop_lock};
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, snapshot};
-use windows_operation_cli::window;
 
 #[test]
 #[ignore = "timing-sensitive; requires an interactive Windows desktop session"]

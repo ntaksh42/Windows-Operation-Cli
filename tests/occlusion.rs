@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 use harness::{BUTTON_TEXT, TestApp, desktop_lock, layout};
 
+use desktop_operation::tools::snapshot::{SnapshotParams, capture};
+use desktop_operation::window::{get_window_rect, is_point_occluded};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, capture};
-use windows_operation_cli::window::{get_window_rect, is_point_occluded};
 
 /// Waits until `(x, y)` is owned by `hwnd` or one of its child controls.
 ///
@@ -65,7 +65,7 @@ fn a_window_owns_its_own_pixels_but_a_covered_one_does_not() {
     // Put the second window exactly over the first, so the point under test is
     // inside both.
     let back_rect = get_window_rect(back_handle).expect("the back window has no bounds");
-    windows_operation_cli::window::resize_window(
+    desktop_operation::window::resize_window(
         front.hwnd(),
         Some((back_rect.0, back_rect.1)),
         Some((back_rect.2, back_rect.3)),
@@ -121,7 +121,7 @@ fn stacked_pair(back_title: &str, front_title: &str) -> (TestApp, TestApp) {
     let back = TestApp::launch(back_title);
     let front = TestApp::launch(front_title);
     let rect = get_window_rect(back.hwnd()).expect("the back window has no bounds");
-    windows_operation_cli::window::resize_window(
+    desktop_operation::window::resize_window(
         front.hwnd(),
         Some((rect.0, rect.1)),
         Some((rect.2, rect.3)),
@@ -142,7 +142,7 @@ fn a_foreground_snapshot_leaves_out_a_same_process_window_hidden_behind_it() {
     let (back, front) = stacked_pair("Stacked Back", "Stacked Front");
     assert!(
         front.wait_until(Duration::from_secs(3), || {
-            windows_operation_cli::window::foreground_window()
+            desktop_operation::window::foreground_window()
                 .is_some_and(|window| window.handle == front.hwnd())
         }),
         "the front window never reached the foreground"

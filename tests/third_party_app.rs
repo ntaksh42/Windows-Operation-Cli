@@ -19,11 +19,11 @@ mod skip;
 use skip::not_checked;
 use std::time::Duration;
 
-use windows_operation_cli::capture::{Backend, capture_rect_with_backend};
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::state;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, snapshot};
-use windows_operation_cli::window;
+use desktop_operation::capture::{Backend, capture_rect_with_backend};
+use desktop_operation::params::BoolOrString;
+use desktop_operation::state;
+use desktop_operation::tools::snapshot::{SnapshotParams, snapshot};
+use desktop_operation::window;
 
 const APP_TITLE: &str = "Microsoft PC Manager";
 
@@ -211,14 +211,14 @@ fn element_identity_resolves_in_a_third_party_app() {
     let mut matched = 0;
     for node in &owned {
         let (x, y) = node.center;
-        let identity = windows_operation_cli::uia::identify_point(node, x, y);
+        let identity = desktop_operation::uia::identify_point(node, x, y);
         assert_ne!(
             identity,
-            windows_operation_cli::uia::PointIdentity::Differs,
+            desktop_operation::uia::PointIdentity::Differs,
             "element {:?} was reported as moved although nothing changed",
             node.name
         );
-        if identity == windows_operation_cli::uia::PointIdentity::Matches {
+        if identity == desktop_operation::uia::PointIdentity::Matches {
             matched += 1;
         }
     }

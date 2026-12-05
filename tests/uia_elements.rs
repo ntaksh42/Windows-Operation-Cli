@@ -16,12 +16,12 @@ use std::time::Duration;
 
 use harness::{BUTTON_TEXT, CHECKBOX_TEXT, Event, LIST_ITEMS, TestApp, desktop_lock, layout};
 
-use windows_operation_cli::params::ListOrString;
-use windows_operation_cli::state::{self, ElementNode, SupportedAction};
-use windows_operation_cli::tools::click::{self, ClickButton, ClickParams};
-use windows_operation_cli::tools::invoke_element::{self, InvokeElementParams};
-use windows_operation_cli::tools::snapshot::{self, SnapshotParams};
-use windows_operation_cli::tools::typing::{self, CaretPosition, TypeParams};
+use desktop_operation::params::ListOrString;
+use desktop_operation::state::{self, ElementNode, SupportedAction};
+use desktop_operation::tools::click::{self, ClickButton, ClickParams};
+use desktop_operation::tools::invoke_element::{self, InvokeElementParams};
+use desktop_operation::tools::snapshot::{self, SnapshotParams};
+use desktop_operation::tools::typing::{self, CaretPosition, TypeParams};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -272,7 +272,7 @@ fn type_with_clear_replaces_the_existing_content() {
         text: "second".to_string(),
         loc: Some(ListOrString::List(vec![x, y])),
         label: None,
-        clear: Some(windows_operation_cli::params::BoolOrString::Bool(true)),
+        clear: Some(desktop_operation::params::BoolOrString::Bool(true)),
         caret_position: Some(CaretPosition::End),
         press_enter: None,
     })
@@ -386,7 +386,7 @@ fn element_ids_invoke_each_element_in_order() {
             checkbox.element_id,
             checkbox.element_id,
         ])),
-        report_text: Some(windows_operation_cli::params::BoolOrString::Bool(false)),
+        report_text: Some(desktop_operation::params::BoolOrString::Bool(false)),
         ..Default::default()
     })
     .expect("InvokeElement failed");

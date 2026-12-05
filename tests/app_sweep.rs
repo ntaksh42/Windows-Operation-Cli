@@ -20,9 +20,9 @@ use skip::not_checked;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, SnapshotResult, capture};
-use windows_operation_cli::window;
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::snapshot::{SnapshotParams, SnapshotResult, capture};
+use desktop_operation::window;
 
 /// Serializes the sweep: these tests all drive the foreground window.
 fn desktop_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -57,8 +57,8 @@ impl App {
                 // from this unelevated process, and an elevated window left
                 // in the foreground blocks input injection for every later
                 // test. Refuse to adopt one rather than stranding it.
-                if !windows_operation_cli::win::is_elevated()
-                    && windows_operation_cli::win::runs_at_higher_integrity(found.pid)
+                if !desktop_operation::win::is_elevated()
+                    && desktop_operation::win::runs_at_higher_integrity(found.pid)
                 {
                     eprintln!(
                         "not adopting {:?}: it runs elevated and could not be closed again",
@@ -312,13 +312,13 @@ fn registry_editor_is_capturable() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn an_elevated_window_is_reported_as_blocked_not_empty() {
     let _desktop = desktop_lock();
-    if windows_operation_cli::win::is_elevated() {
+    if desktop_operation::win::is_elevated() {
         not_checked("this session is elevated, so nothing is hidden from it");
         return;
     }
     let Some(elevated) = window::list_current_windows()
         .into_iter()
-        .find(|candidate| windows_operation_cli::win::runs_at_higher_integrity(candidate.pid))
+        .find(|candidate| desktop_operation::win::runs_at_higher_integrity(candidate.pid))
     else {
         not_checked("no elevated window is open to test against");
         return;

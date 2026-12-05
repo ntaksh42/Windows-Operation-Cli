@@ -11,7 +11,7 @@
 
 use std::time::Instant;
 
-use windows_operation_cli::window;
+use desktop_operation::window;
 
 /// The raw walk is the floor: no COM, no per-window process queries.
 fn raw_enumeration_ms() -> f64 {

@@ -11,7 +11,7 @@ use std::io::Write;
 #[track_caller]
 pub fn not_checked(reason: &str) {
     assert!(
-        !windows_operation_cli::background::session_locked(),
+        !desktop_operation::background::session_locked(),
         "the session is locked: {reason}"
     );
     let thread = std::thread::current();

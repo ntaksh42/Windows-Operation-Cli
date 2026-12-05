@@ -14,13 +14,13 @@ use std::time::Duration;
 
 use harness::{BUTTON_TEXT, TestApp, desktop_lock, layout};
 
-use windows_operation_cli::params::{BoolOrString, ListOrString};
-use windows_operation_cli::state::{self, ElementNode};
-use windows_operation_cli::tools::click::{ClickParams, click};
-use windows_operation_cli::tools::invoke_element::{InvokeElementParams, invoke_element};
-use windows_operation_cli::tools::snapshot::{SnapshotParams, snapshot};
-use windows_operation_cli::tools::typing::{TypeParams, type_text};
-use windows_operation_cli::window;
+use desktop_operation::params::{BoolOrString, ListOrString};
+use desktop_operation::state::{self, ElementNode};
+use desktop_operation::tools::click::{ClickParams, click};
+use desktop_operation::tools::invoke_element::{InvokeElementParams, invoke_element};
+use desktop_operation::tools::snapshot::{SnapshotParams, snapshot};
+use desktop_operation::tools::typing::{TypeParams, type_text};
+use desktop_operation::window;
 
 /// Captures the harness and returns the button's node, then lets the caller
 /// close the window before acting on it.
@@ -224,7 +224,7 @@ fn a_new_capture_drops_the_closed_windows_elements() {
     assert!(wait_until_gone(handle), "the window did not close");
 
     snapshot(&SnapshotParams {
-        scope: Some(windows_operation_cli::tools::snapshot::SnapshotScope::All),
+        scope: Some(desktop_operation::tools::snapshot::SnapshotScope::All),
         use_vision: Some(BoolOrString::Bool(false)),
         timeout_ms: Some(20_000),
         ..Default::default()

@@ -17,8 +17,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-use windows_operation_cli::params::ListOrString;
-use windows_operation_cli::tools::scroll::{ScrollDirection, ScrollParams, ScrollType, scroll};
+use desktop_operation::params::ListOrString;
+use desktop_operation::tools::scroll::{ScrollDirection, ScrollParams, ScrollType, scroll};
 
 /// Total wheel delta the probe window has received, and how many messages it
 /// arrived in. Windows coalesces rapid notches into one message with a summed
@@ -120,7 +120,7 @@ impl Probe {
     fn try_open() -> Option<Self> {
         unsafe {
             let instance = GetModuleHandleW(None).ok()?;
-            let class = w!("WindowsOperationCliScrollProbe");
+            let class = w!("DesktopOperationScrollProbe");
             let descriptor = WNDCLASSW {
                 lpfnWndProc: Some(probe_proc),
                 hInstance: instance.into(),

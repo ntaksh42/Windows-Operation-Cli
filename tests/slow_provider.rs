@@ -16,9 +16,9 @@ use skip::not_checked;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, capture};
-use windows_operation_cli::window;
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::snapshot::{SnapshotParams, capture};
+use desktop_operation::window;
 
 /// `msinfo32` is the heaviest dialog that ships with Windows: a tree plus a
 /// long detail list, measured at roughly five seconds to walk. PowerShell ISE

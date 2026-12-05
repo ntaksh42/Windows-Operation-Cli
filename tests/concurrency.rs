@@ -19,10 +19,10 @@ use std::time::{Duration, Instant};
 
 use harness::{BUTTON_TEXT, TestApp, desktop_lock};
 
-use windows_operation_cli::capture::{Backend, capture_rect_with_backend, virtual_screen_rect};
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::state;
-use windows_operation_cli::tools::snapshot::{SnapshotParams, capture, snapshot};
+use desktop_operation::capture::{Backend, capture_rect_with_backend, virtual_screen_rect};
+use desktop_operation::params::BoolOrString;
+use desktop_operation::state;
+use desktop_operation::tools::snapshot::{SnapshotParams, capture, snapshot};
 
 /// Several captures at once must all come back with the window's controls.
 ///
@@ -175,7 +175,7 @@ fn a_capture_and_input_at_once_do_not_deadlock() {
     });
     let input_thread = std::thread::spawn(|| {
         for index in 0..10 {
-            let _ = windows_operation_cli::input_sim::set_cursor_pos(300 + index * 5, 300);
+            let _ = desktop_operation::input_sim::set_cursor_pos(300 + index * 5, 300);
             std::thread::sleep(Duration::from_millis(30));
         }
     });

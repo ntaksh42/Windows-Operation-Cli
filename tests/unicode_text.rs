@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use harness::{TestApp, desktop_lock, layout};
 
-use windows_operation_cli::tools::typing::{CaretPosition, type_at};
+use desktop_operation::tools::typing::{CaretPosition, type_at};
 
 const SETTLE: Duration = Duration::from_secs(8);
 

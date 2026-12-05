@@ -10,11 +10,11 @@ mod harness;
 
 use std::time::{Duration, Instant};
 
+use desktop_operation::capture::{Backend, capture_rect_with_backend};
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::display_inventory::display_inventory;
+use desktop_operation::tools::screenshot::{ScreenshotParams, screenshot};
 use harness::{TestApp, desktop_lock};
-use windows_operation_cli::capture::{Backend, capture_rect_with_backend};
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::display_inventory::display_inventory;
-use windows_operation_cli::tools::screenshot::{ScreenshotParams, screenshot};
 
 fn params() -> ScreenshotParams {
     ScreenshotParams {
@@ -112,7 +112,7 @@ fn repeated_screenshot_latency() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_single_display_capture_reports_its_region() {
     let output = screenshot(&ScreenshotParams {
-        display: Some(windows_operation_cli::params::ListOrString::List(vec![0])),
+        display: Some(desktop_operation::params::ListOrString::List(vec![0])),
         ..params()
     })
     .expect("screenshot failed");
@@ -133,7 +133,7 @@ fn a_single_display_capture_reports_its_region() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn an_unknown_display_index_is_rejected() {
     let result = screenshot(&ScreenshotParams {
-        display: Some(windows_operation_cli::params::ListOrString::List(vec![99])),
+        display: Some(desktop_operation::params::ListOrString::List(vec![99])),
         ..params()
     });
     let Err(error) = result else {
@@ -206,7 +206,7 @@ fn a_covered_window_is_captured_as_itself() {
     let back = TestApp::launch("Window Capture Back");
     let front = TestApp::launch("Window Capture Front");
     let back_rect = back.window_rect();
-    windows_operation_cli::window::resize_window(
+    desktop_operation::window::resize_window(
         front.hwnd(),
         Some((back_rect.left, back_rect.top)),
         Some((
@@ -284,7 +284,7 @@ fn a_minimized_window_is_refused() {
 fn window_and_display_cannot_be_combined() {
     let error = screenshot(&ScreenshotParams {
         window: Some("anything".to_string()),
-        display: Some(windows_operation_cli::params::ListOrString::List(vec![0])),
+        display: Some(desktop_operation::params::ListOrString::List(vec![0])),
         ..params()
     })
     .err()

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use harness::{BUTTON_TEXT, STATUS_TEXT, TestApp, desktop_lock};
 
-use windows_operation_cli::tools::wait_for::{WaitForParams, wait_for};
+use desktop_operation::tools::wait_for::{WaitForParams, wait_for};
 
 fn params(condition: &str, text: Option<&str>) -> WaitForParams {
     WaitForParams {

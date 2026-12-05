@@ -9,8 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::tools::filesystem::{FileSystemMode, FileSystemParams, file_system};
+use desktop_operation::params::BoolOrString;
+use desktop_operation::tools::filesystem::{FileSystemMode, FileSystemParams, file_system};
 
 /// A directory under the system temp folder, removed on drop.
 struct Scratch(PathBuf);

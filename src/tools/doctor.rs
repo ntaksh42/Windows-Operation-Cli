@@ -69,8 +69,6 @@ mod tests {
 
     #[test]
     fn command_detection_rejects_missing_program() {
-        assert!(!command_exists(
-            "windows-operation-cli-definitely-missing.exe"
-        ));
+        assert!(!command_exists("desktop-operation-definitely-missing.exe"));
     }
 }

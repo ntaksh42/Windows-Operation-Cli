@@ -14,12 +14,12 @@ use skip::not_checked;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use windows_operation_cli::params::BoolOrString;
-use windows_operation_cli::state::{self, ElementNode};
-use windows_operation_cli::tools::snapshot::{SnapshotParams, snapshot};
-use windows_operation_cli::tools::typing::{TypeParams, type_text};
-use windows_operation_cli::tools::wait_for::{WaitForParams, wait_for};
-use windows_operation_cli::window;
+use desktop_operation::params::BoolOrString;
+use desktop_operation::state::{self, ElementNode};
+use desktop_operation::tools::snapshot::{SnapshotParams, snapshot};
+use desktop_operation::tools::typing::{TypeParams, type_text};
+use desktop_operation::tools::wait_for::{WaitForParams, wait_for};
+use desktop_operation::window;
 
 fn desktop_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -201,13 +201,13 @@ fn long_text_arrives_whole_in_a_real_editor() {
 
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
-        if let Some(value) = windows_operation_cli::uia::focused_element_value()
+        if let Some(value) = desktop_operation::uia::focused_element_value()
             && value.contains(&text)
         {
             return;
         }
         if Instant::now() >= deadline {
-            let held = windows_operation_cli::uia::focused_element_value()
+            let held = desktop_operation::uia::focused_element_value()
                 .map(|v| v.chars().count())
                 .unwrap_or(0);
             panic!(

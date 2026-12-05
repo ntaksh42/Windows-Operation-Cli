@@ -74,7 +74,7 @@ pub struct RecordParams {
     )]
     pub window: Option<String>,
     #[schemars(
-        description = "start only: absolute path of the GIF to write. Must not exist yet. Default: a timestamped file under %TEMP%\\windows-operation-cli."
+        description = "start only: absolute path of the GIF to write. Must not exist yet. Default: a timestamped file under %TEMP%\\desktop-operation."
     )]
     pub path: Option<String>,
 }
@@ -150,12 +150,10 @@ fn output_size(width: u32, height: u32, user_scale: f64) -> (u32, u32) {
 }
 
 fn default_path() -> PathBuf {
-    std::env::temp_dir()
-        .join("windows-operation-cli")
-        .join(format!(
-            "record-{}.gif",
-            chrono::Local::now().format("%Y%m%d-%H%M%S")
-        ))
+    std::env::temp_dir().join("desktop-operation").join(format!(
+        "record-{}.gif",
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    ))
 }
 
 fn start(params: RecordParams) -> Result<String, String> {

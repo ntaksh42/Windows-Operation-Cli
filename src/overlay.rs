@@ -114,7 +114,7 @@ unsafe fn create_overlay() -> Result<HWND, String> {
     unsafe {
         let instance = GetModuleHandleW(PCWSTR::null())
             .map_err(|e| format!("GetModuleHandleW failed: {e}"))?;
-        let class_name = w!("WindowsOperationCliInputOverlay");
+        let class_name = w!("DesktopOperationInputOverlay");
 
         // Registering twice is harmless: the second call fails and we reuse it.
         let wc = WNDCLASSEXW {
