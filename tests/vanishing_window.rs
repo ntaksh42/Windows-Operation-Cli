@@ -60,9 +60,7 @@ fn wait_until_gone(handle: isize) -> bool {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn invoking_into_a_closed_window_is_refused() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Vanishing Invoke") else {
-        return;
-    };
+    let app = TestApp::launch("Vanishing Invoke");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
     let button = capture_button(&app);
@@ -91,9 +89,7 @@ fn invoking_into_a_closed_window_is_refused() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_click_fallback_into_a_closed_window_is_refused() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Vanishing Fallback") else {
-        return;
-    };
+    let app = TestApp::launch("Vanishing Fallback");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
     let button = capture_button(&app);
@@ -119,9 +115,7 @@ fn the_click_fallback_into_a_closed_window_is_refused() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn clicking_a_label_from_a_closed_window_is_refused() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Vanishing Click") else {
-        return;
-    };
+    let app = TestApp::launch("Vanishing Click");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
     let button = capture_button(&app);
@@ -150,9 +144,7 @@ fn clicking_a_label_from_a_closed_window_is_refused() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn typing_into_a_closed_window_is_refused() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Vanishing Type") else {
-        return;
-    };
+    let app = TestApp::launch("Vanishing Type");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -195,9 +187,7 @@ fn typing_into_a_closed_window_is_refused() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_coordinate_click_is_still_delivered_after_the_window_closes() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Vanishing Coordinates") else {
-        return;
-    };
+    let app = TestApp::launch("Vanishing Coordinates");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
     let (x, y) = app.center_of(layout::BUTTON);
@@ -224,9 +214,7 @@ fn a_coordinate_click_is_still_delivered_after_the_window_closes() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_new_capture_drops_the_closed_windows_elements() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Vanishing Capture") else {
-        return;
-    };
+    let app = TestApp::launch("Vanishing Capture");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
     let _ = capture_button(&app);

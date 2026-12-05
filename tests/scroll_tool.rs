@@ -111,7 +111,13 @@ struct Probe {
 }
 
 impl Probe {
-    fn open() -> Option<Self> {
+    /// Opens the window in front. Fails when it does not get there, as input
+    /// would then reach another window and the test would measure nothing.
+    fn open() -> Self {
+        Self::try_open().expect("the probe window could not take the foreground")
+    }
+
+    fn try_open() -> Option<Self> {
         unsafe {
             let instance = GetModuleHandleW(None).ok()?;
             let class = w!("WindowsOperationCliScrollProbe");
@@ -212,10 +218,7 @@ fn vertical(probe: &Probe, direction: ScrollDirection, wheel_times: i64) -> Stri
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn scrolling_down_sends_a_negative_wheel_delta() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset_counters();
 
     vertical(&probe, ScrollDirection::Down, 1);
@@ -236,10 +239,7 @@ fn scrolling_down_sends_a_negative_wheel_delta() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn scrolling_up_sends_a_positive_wheel_delta() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset_counters();
 
     vertical(&probe, ScrollDirection::Up, 1);
@@ -252,10 +252,7 @@ fn scrolling_up_sends_a_positive_wheel_delta() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn more_notches_deliver_proportionally_more_delta() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset_counters();
 
     vertical(&probe, ScrollDirection::Down, 4);
@@ -274,10 +271,7 @@ fn more_notches_deliver_proportionally_more_delta() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn horizontal_scrolling_sends_a_horizontal_wheel() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset_counters();
 
     scroll(ScrollParams {
@@ -308,10 +302,7 @@ fn horizontal_scrolling_sends_a_horizontal_wheel() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_direction_that_does_not_match_the_axis_sends_nothing() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset_counters();
 
     let response = vertical(&probe, ScrollDirection::Left, 2);
@@ -332,10 +323,7 @@ fn a_direction_that_does_not_match_the_axis_sends_nothing() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn zero_notches_sends_nothing() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset_counters();
 
     vertical(&probe, ScrollDirection::Down, 0);
@@ -350,10 +338,7 @@ fn zero_notches_sends_nothing() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_modifier_is_held_while_the_wheel_turns() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset_counters();
 
     scroll(ScrollParams {
@@ -384,10 +369,7 @@ fn a_modifier_is_held_while_the_wheel_turns() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_modifier_is_released_after_scrolling() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
 
     scroll(ScrollParams {
         loc: Some(ListOrString::List(vec![probe.centre.0, probe.centre.1])),
@@ -414,10 +396,7 @@ fn a_modifier_is_released_after_scrolling() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn an_unknown_scroll_modifier_is_rejected() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset_counters();
 
     let error = scroll(ScrollParams {

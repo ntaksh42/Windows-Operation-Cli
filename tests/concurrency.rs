@@ -24,12 +24,6 @@ use windows_operation_cli::params::BoolOrString;
 use windows_operation_cli::state;
 use windows_operation_cli::tools::snapshot::{SnapshotParams, capture, snapshot};
 
-fn app(title: &str) -> Option<TestApp> {
-    let app = TestApp::launch(title)?;
-    app.wait_until_on_top(Duration::from_secs(3))?;
-    Some(app)
-}
-
 /// Several captures at once must all come back with the window's controls.
 ///
 /// Each thread builds its own COM apartment and UIA objects, which is the
@@ -38,9 +32,7 @@ fn app(title: &str) -> Option<TestApp> {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn concurrent_captures_all_succeed() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Concurrent Capture") else {
-        return;
-    };
+    let app = TestApp::launch("Concurrent Capture");
     let handle = app.hwnd();
 
     let succeeded = Arc::new(AtomicU32::new(0));
@@ -121,9 +113,7 @@ fn concurrent_screenshots_survive_their_threads_exiting() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn racing_snapshots_leave_one_consistent_state() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Concurrent State") else {
-        return;
-    };
+    let app = TestApp::launch("Concurrent State");
 
     let mut threads = Vec::new();
     for _ in 0..4 {
@@ -171,9 +161,7 @@ fn racing_snapshots_leave_one_consistent_state() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_capture_and_input_at_once_do_not_deadlock() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Concurrent Mixed") else {
-        return;
-    };
+    let app = TestApp::launch("Concurrent Mixed");
 
     let start = Instant::now();
     let capture_thread = std::thread::spawn(|| {

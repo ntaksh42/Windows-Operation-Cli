@@ -14,9 +14,7 @@ use harness::{CHECKBOX_TEXT, Event, LIST_ITEMS, TestApp, desktop_lock, layout};
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_test_app_starts_with_all_of_its_controls() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Harness Smoke") else {
-        return; // no interactive desktop
-    };
+    let app = TestApp::launch("Harness Smoke");
 
     assert_ne!(app.hwnd(), 0, "the top-level window was not created");
     assert_ne!(app.button_hwnd(), 0, "the push button was not created");
@@ -43,9 +41,7 @@ fn the_test_app_starts_with_all_of_its_controls() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_window_reports_the_events_tests_assert_on() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Harness Events") else {
-        return;
-    };
+    let app = TestApp::launch("Harness Events");
 
     // Drive the controls directly, without going through input injection: this
     // isolates the harness's own reporting from the input pipeline the other

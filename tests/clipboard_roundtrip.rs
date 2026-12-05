@@ -9,6 +9,10 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "harness/skip.rs"]
+mod skip;
+
+use skip::not_checked;
 use windows_operation_cli::input_sim;
 use windows_operation_cli::tools::clipboard::{ClipboardMode, clipboard};
 
@@ -54,7 +58,7 @@ impl Drop for Preserved {
 fn text_written_by_the_tool_is_read_back_by_the_tool() {
     let _lock = clipboard_lock();
     if !clipboard_is_available() {
-        eprintln!("skipped: the clipboard is held by another process");
+        not_checked("the clipboard is held by another process");
         return;
     }
     let _preserved = Preserved::capture();
@@ -78,7 +82,7 @@ fn text_written_by_the_tool_is_read_back_by_the_tool() {
 fn the_two_clipboard_implementations_agree() {
     let _lock = clipboard_lock();
     if !clipboard_is_available() {
-        eprintln!("skipped: the clipboard is held by another process");
+        not_checked("the clipboard is held by another process");
         return;
     }
     let _preserved = Preserved::capture();
@@ -109,7 +113,7 @@ fn the_two_clipboard_implementations_agree() {
 fn an_empty_clipboard_is_reported_plainly() {
     let _lock = clipboard_lock();
     if !clipboard_is_available() {
-        eprintln!("skipped: the clipboard is held by another process");
+        not_checked("the clipboard is held by another process");
         return;
     }
     let _preserved = Preserved::capture();
@@ -133,7 +137,7 @@ fn an_empty_clipboard_is_reported_plainly() {
 fn set_without_text_is_rejected_without_touching_the_clipboard() {
     let _lock = clipboard_lock();
     if !clipboard_is_available() {
-        eprintln!("skipped: the clipboard is held by another process");
+        not_checked("the clipboard is held by another process");
         return;
     }
     let _preserved = Preserved::capture();

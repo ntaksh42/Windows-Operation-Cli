@@ -203,12 +203,8 @@ fn reported_region(text: &str) -> windows::Win32::Foundation::RECT {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_covered_window_is_captured_as_itself() {
     let _desktop = desktop_lock();
-    let Some(back) = TestApp::launch("Window Capture Back") else {
-        return;
-    };
-    let Some(front) = TestApp::launch("Window Capture Front") else {
-        return;
-    };
+    let back = TestApp::launch("Window Capture Back");
+    let front = TestApp::launch("Window Capture Front");
     let back_rect = back.window_rect();
     windows_operation_cli::window::resize_window(
         front.hwnd(),
@@ -271,9 +267,7 @@ fn a_covered_window_is_captured_as_itself() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_minimized_window_is_refused() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Window Capture Minimized") else {
-        return;
-    };
+    let app = TestApp::launch("Window Capture Minimized");
     app.minimize();
     std::thread::sleep(Duration::from_millis(300));
 

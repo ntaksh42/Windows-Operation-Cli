@@ -18,12 +18,6 @@ use windows_operation_cli::tools::typing::{CaretPosition, type_at};
 
 const SETTLE: Duration = Duration::from_secs(8);
 
-fn app(title: &str) -> Option<TestApp> {
-    let app = TestApp::launch(title)?;
-    app.wait_until_on_top(Duration::from_secs(3))?;
-    Some(app)
-}
-
 /// Types `text` and asserts the field ends up holding exactly it.
 fn round_trip(app: &TestApp, text: &str, what: &str) {
     let (x, y) = app.center_of(layout::EDIT);
@@ -42,9 +36,7 @@ fn round_trip(app: &TestApp, text: &str, what: &str) {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_surrogate_pair_arrives_as_one_character() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Unicode Emoji") else {
-        return;
-    };
+    let app = TestApp::launch("Unicode Emoji");
 
     // U+1F600, above the BMP: one char, two code units.
     let text = "ok 😀";
@@ -63,9 +55,7 @@ fn a_surrogate_pair_arrives_as_one_character() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn consecutive_surrogate_pairs_stay_separate() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Unicode Emoji Run") else {
-        return;
-    };
+    let app = TestApp::launch("Unicode Emoji Run");
     round_trip(&app, "😀😁😂", "three emoji");
 }
 
@@ -75,9 +65,7 @@ fn consecutive_surrogate_pairs_stay_separate() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn mixed_scripts_survive_together() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Unicode Mixed") else {
-        return;
-    };
+    let app = TestApp::launch("Unicode Mixed");
     round_trip(
         &app,
         "abc 日本語 Ελληνικά Кириллица 😀 end",
@@ -91,9 +79,7 @@ fn mixed_scripts_survive_together() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn combining_marks_are_sent() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Unicode Combining") else {
-        return;
-    };
+    let app = TestApp::launch("Unicode Combining");
     // "e" followed by U+0301 COMBINING ACUTE ACCENT — two chars, one glyph.
     let text = "cafe\u{0301}";
     assert_eq!(text.chars().count(), 5);
@@ -106,9 +92,7 @@ fn combining_marks_are_sent() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn full_width_characters_are_not_folded() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Unicode Width") else {
-        return;
-    };
+    let app = TestApp::launch("Unicode Width");
     round_trip(&app, "ＡＢＣ１２３ ABC123", "full-width and half-width");
 }
 
@@ -119,9 +103,7 @@ fn full_width_characters_are_not_folded() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn both_delivery_routes_produce_the_same_text() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Unicode Routes") else {
-        return;
-    };
+    let app = TestApp::launch("Unicode Routes");
 
     // Under the 20-byte threshold: per-character.
     let short = "日本😀";

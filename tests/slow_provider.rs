@@ -9,6 +9,10 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "harness/skip.rs"]
+mod skip;
+
+use skip::not_checked;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -62,7 +66,7 @@ impl Drop for SystemInfo {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn an_overrun_is_reported_rather_than_passed_off_as_within_budget() {
     let Some(app) = SystemInfo::open() else {
-        eprintln!("skipped: System Information did not open");
+        not_checked("System Information did not open");
         return;
     };
 
@@ -78,7 +82,9 @@ fn an_overrun_is_reported_rather_than_passed_off_as_within_budget() {
     let elapsed = start.elapsed();
 
     if elapsed <= Duration::from_millis(100) {
-        eprintln!("skipped: the provider answered inside the budget ({elapsed:?})");
+        not_checked(&format!(
+            "the provider answered inside the budget ({elapsed:?})"
+        ));
         return;
     }
     eprintln!(
@@ -105,7 +111,7 @@ fn an_overrun_is_reported_rather_than_passed_off_as_within_budget() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_capture_within_budget_says_nothing_about_overrunning() {
     let Some(app) = SystemInfo::open() else {
-        eprintln!("skipped: System Information did not open");
+        not_checked("System Information did not open");
         return;
     };
 

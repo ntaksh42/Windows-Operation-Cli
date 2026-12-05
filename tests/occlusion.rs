@@ -51,9 +51,7 @@ fn a_window_owns_its_own_pixels_but_a_covered_one_does_not() {
 
     // The first window is created, then covered by the second. Both are ours,
     // so the expected answer is known rather than inferred from the desktop.
-    let Some(back) = TestApp::launch("Occlusion Back") else {
-        return;
-    };
+    let back = TestApp::launch("Occlusion Back");
     let back_handle = back.hwnd();
     let (x, y) = back.center_of(layout::BUTTON);
 
@@ -63,9 +61,7 @@ fn a_window_owns_its_own_pixels_but_a_covered_one_does_not() {
         "a window with nothing in front of it must own its own pixels"
     );
 
-    let Some(front) = TestApp::launch("Occlusion Front") else {
-        return;
-    };
+    let front = TestApp::launch("Occlusion Front");
     // Put the second window exactly over the first, so the point under test is
     // inside both.
     let back_rect = get_window_rect(back_handle).expect("the back window has no bounds");
@@ -94,9 +90,7 @@ fn a_window_owns_its_own_pixels_but_a_covered_one_does_not() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_child_control_counts_as_its_own_top_level_window() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Occlusion Children") else {
-        return;
-    };
+    let app = TestApp::launch("Occlusion Children");
 
     // The point over the push button resolves to the button's HWND, not the
     // frame's. A hit on a window's own control is not occlusion.
@@ -111,9 +105,7 @@ fn a_child_control_counts_as_its_own_top_level_window() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn an_owner_handle_that_no_longer_resolves_is_occluded() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Occlusion Bogus") else {
-        return;
-    };
+    let app = TestApp::launch("Occlusion Bogus");
     let (x, y) = app.center_of(layout::BUTTON);
 
     // A handle that does not resolve to a live window cannot own the point.
@@ -125,9 +117,9 @@ fn an_owner_handle_that_no_longer_resolves_is_occluded() {
 
 /// Stacks two windows of this one process, the back one exactly under the
 /// front one — the shape of two Notepad windows.
-fn stacked_pair(back_title: &str, front_title: &str) -> Option<(TestApp, TestApp)> {
-    let back = TestApp::launch(back_title)?;
-    let front = TestApp::launch(front_title)?;
+fn stacked_pair(back_title: &str, front_title: &str) -> (TestApp, TestApp) {
+    let back = TestApp::launch(back_title);
+    let front = TestApp::launch(front_title);
     let rect = get_window_rect(back.hwnd()).expect("the back window has no bounds");
     windows_operation_cli::window::resize_window(
         front.hwnd(),
@@ -140,16 +132,14 @@ fn stacked_pair(back_title: &str, front_title: &str) -> Option<(TestApp, TestApp
         wait_until_point_belongs_to(front.hwnd(), x, y, Duration::from_secs(3)),
         "the front window never covered the back one"
     );
-    Some((back, front))
+    (back, front)
 }
 
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_foreground_snapshot_leaves_out_a_same_process_window_hidden_behind_it() {
     let _desktop = desktop_lock();
-    let Some((back, front)) = stacked_pair("Stacked Back", "Stacked Front") else {
-        return;
-    };
+    let (back, front) = stacked_pair("Stacked Back", "Stacked Front");
     assert!(
         front.wait_until(Duration::from_secs(3), || {
             windows_operation_cli::window::foreground_window()
@@ -181,9 +171,7 @@ fn a_foreground_snapshot_leaves_out_a_same_process_window_hidden_behind_it() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_covered_window_asked_for_by_name_marks_its_controls_covered() {
     let _desktop = desktop_lock();
-    let Some(_pair) = stacked_pair("Stacked Named Back", "Stacked Named Front") else {
-        return;
-    };
+    let _pair = stacked_pair("Stacked Named Back", "Stacked Named Front");
 
     let result = capture(&SnapshotParams {
         window: Some("Stacked Named Back".to_string()),

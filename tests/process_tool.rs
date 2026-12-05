@@ -14,7 +14,7 @@ use windows_operation_cli::tools::process::{ProcessMode, ProcessParams, SortBy, 
 struct Victim(Child);
 
 impl Victim {
-    fn spawn() -> Option<Self> {
+    fn spawn() -> Self {
         // A sleeping PowerShell: it consumes no CPU, and the bounded sleep
         // means it exits on its own if the test fails before killing it, so
         // nothing is left behind. `timeout.exe` is not usable here — it exits
@@ -30,8 +30,8 @@ impl Victim {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
-            .ok()
             .map(Self)
+            .expect("could not start the sleeping helper")
     }
 
     fn pid(&self) -> u32 {
@@ -84,10 +84,7 @@ fn list_reports_running_processes_within_the_limit() {
 #[test]
 #[ignore = "starts and kills a throwaway process; run with --ignored"]
 fn list_filters_by_name() {
-    let Some(victim) = Victim::spawn() else {
-        eprintln!("skipped: could not start the sleeping helper");
-        return;
-    };
+    let victim = Victim::spawn();
     // Give the process table a moment to include it.
     std::thread::sleep(Duration::from_millis(500));
 
@@ -103,10 +100,7 @@ fn list_filters_by_name() {
 #[test]
 #[ignore = "starts and kills a throwaway process; run with --ignored"]
 fn kill_by_pid_ends_that_process() {
-    let Some(mut victim) = Victim::spawn() else {
-        eprintln!("skipped: could not start the sleeping helper");
-        return;
-    };
+    let mut victim = Victim::spawn();
     std::thread::sleep(Duration::from_millis(500));
     assert!(
         victim.is_running(),

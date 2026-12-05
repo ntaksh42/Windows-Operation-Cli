@@ -44,9 +44,7 @@ fn assert_satisfied_quickly(result: Result<String, String>, what: &str, elapsed:
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn element_exists_finds_a_control_by_name() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("WaitFor Element") else {
-        return;
-    };
+    let app = TestApp::launch("WaitFor Element");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -60,9 +58,7 @@ fn element_exists_finds_a_control_by_name() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn element_enabled_matches_an_enabled_control() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("WaitFor Enabled") else {
-        return;
-    };
+    let app = TestApp::launch("WaitFor Enabled");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -77,9 +73,7 @@ fn element_enabled_matches_an_enabled_control() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn text_exists_finds_a_label() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("WaitFor Label") else {
-        return;
-    };
+    let app = TestApp::launch("WaitFor Label");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -94,9 +88,7 @@ fn text_exists_finds_a_label() {
 fn active_window_matches_the_foreground_title() {
     let _desktop = desktop_lock();
     let title = "WaitFor Foreground";
-    let Some(app) = TestApp::launch(title) else {
-        return;
-    };
+    let app = TestApp::launch(title);
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -118,9 +110,7 @@ fn active_window_matches_the_foreground_title() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn an_unmet_condition_times_out_with_an_explanation() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("WaitFor Timeout") else {
-        return;
-    };
+    let app = TestApp::launch("WaitFor Timeout");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 

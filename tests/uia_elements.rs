@@ -50,9 +50,7 @@ fn find_named<'a>(nodes: &'a [ElementNode], name: &str) -> Option<&'a ElementNod
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn snapshot_discovers_the_windows_controls_with_their_semantics() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Snapshot Discovery") else {
-        return;
-    };
+    let app = TestApp::launch("Snapshot Discovery");
     let nodes = snapshot_app(&app);
     assert!(
         !nodes.is_empty(),
@@ -101,9 +99,7 @@ fn snapshot_discovers_the_windows_controls_with_their_semantics() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn invoke_element_activates_a_button_without_coordinates() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Invoke Button") else {
-        return;
-    };
+    let app = TestApp::launch("Invoke Button");
     let nodes = snapshot_app(&app);
     let button = find_named(&nodes, BUTTON_TEXT).expect("the push button was not discovered");
 
@@ -130,9 +126,7 @@ fn invoke_element_activates_a_button_without_coordinates() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn invoke_element_toggles_a_checkbox_and_the_window_agrees() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Invoke Checkbox") else {
-        return;
-    };
+    let app = TestApp::launch("Invoke Checkbox");
     assert!(!app.is_checked(), "the checkbox should start unchecked");
 
     let nodes = snapshot_app(&app);
@@ -164,9 +158,7 @@ fn invoke_element_toggles_a_checkbox_and_the_window_agrees() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_stale_element_id_is_rejected_against_a_live_window() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Stale Ids") else {
-        return;
-    };
+    let app = TestApp::launch("Stale Ids");
     let nodes = snapshot_app(&app);
     let button = find_named(&nodes, BUTTON_TEXT).expect("the push button was not discovered");
     let stale_id = button.element_id;
@@ -195,9 +187,7 @@ fn a_stale_element_id_is_rejected_against_a_live_window() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn type_delivers_short_text_verbatim_character_by_character() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Type Short") else {
-        return;
-    };
+    let app = TestApp::launch("Type Short");
     // Deliberately mixes the characters whose VK codes differ from their
     // Unicode values: 'd' (U+0064 = VK_NUMPAD4), 'o' (U+006F = VK_DIVIDE), and
     // an uppercase letter, which typed as lowercase before the fix.
@@ -229,9 +219,7 @@ fn type_delivers_short_text_verbatim_character_by_character() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn type_delivers_long_text_verbatim_through_the_clipboard() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Type Long") else {
-        return;
-    };
+    let app = TestApp::launch("Type Long");
     // 20+ characters with none of \n \t { } takes the clipboard paste path.
     let text = "The quick brown fox jumps over it";
     assert!(text.chars().count() >= 20, "must take the paste path");
@@ -266,9 +254,7 @@ fn type_delivers_long_text_verbatim_through_the_clipboard() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn type_with_clear_replaces_the_existing_content() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Type Clear") else {
-        return;
-    };
+    let app = TestApp::launch("Type Clear");
     let (x, y) = app.center_of(layout::EDIT);
 
     typing::type_text(TypeParams {
@@ -306,9 +292,7 @@ fn type_with_clear_replaces_the_existing_content() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn clicking_by_label_reaches_the_named_control() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Label Click") else {
-        return;
-    };
+    let app = TestApp::launch("Label Click");
     let nodes = snapshot_app(&app);
     let button = find_named(&nodes, BUTTON_TEXT).expect("the push button was not discovered");
 
@@ -333,17 +317,11 @@ fn clicking_by_label_reaches_the_named_control() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn selecting_a_list_item_reports_through_uia() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("List Select") else {
-        return;
-    };
+    let app = TestApp::launch("List Select");
     assert_eq!(app.list_selection(), -1);
 
     let nodes = snapshot_app(&app);
-    let Some(item) = find_named(&nodes, LIST_ITEMS[1]) else {
-        // A listbox exposes its items as children only once it has been
-        // realized; skip rather than fail if this provider does not.
-        return;
-    };
+    let item = find_named(&nodes, LIST_ITEMS[1]).expect("the list's items were not captured");
     assert_eq!(item.control_type, "listitem");
 
     app.drain_events();
@@ -372,9 +350,7 @@ fn invoke_reports_a_value_that_appeared_after_the_snapshot() {
     use windows::core::w;
 
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Invoke Report") else {
-        return;
-    };
+    let app = TestApp::launch("Invoke Report");
     let nodes = snapshot_app(&app);
     let button = find_named(&nodes, BUTTON_TEXT).expect("the push button was not discovered");
 
@@ -400,9 +376,7 @@ fn invoke_reports_a_value_that_appeared_after_the_snapshot() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn element_ids_invoke_each_element_in_order() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Invoke Batch") else {
-        return;
-    };
+    let app = TestApp::launch("Invoke Batch");
     let nodes = snapshot_app(&app);
     let checkbox = find_named(&nodes, CHECKBOX_TEXT).expect("the checkbox was not discovered");
     let before = app.is_checked();

@@ -67,7 +67,13 @@ struct Probe {
 }
 
 impl Probe {
-    fn open() -> Option<Self> {
+    /// Opens the window in front. Fails when it does not get there, as input
+    /// would then reach another window and the test would measure nothing.
+    fn open() -> Self {
+        Self::try_open().expect("the probe window could not take the foreground")
+    }
+
+    fn try_open() -> Option<Self> {
         unsafe {
             let instance = GetModuleHandleW(None).ok()?;
             let class = w!("WindowsOperationCliClickProbe");
@@ -200,19 +206,11 @@ unsafe fn raise(hwnd: HWND) {
     }
 }
 
-fn probe() -> Option<Probe> {
-    let probe = Probe::open();
-    if probe.is_none() {
-        eprintln!("skipped: the probe window could not take the foreground");
-    }
-    probe
-}
-
 /// Each button has to arrive as its own message, not as a left click.
 #[test]
 #[ignore = "sends mouse input; run with --ignored"]
 fn each_button_arrives_as_itself() {
-    let Some(probe) = probe() else { return };
+    let probe = Probe::open();
 
     reset();
     probe.click(Some(ClickButton::Left), 1, None);
@@ -235,7 +233,7 @@ fn each_button_arrives_as_itself() {
 #[test]
 #[ignore = "sends mouse input; run with --ignored"]
 fn two_clicks_register_as_a_double_click() {
-    let Some(probe) = probe() else { return };
+    let probe = Probe::open();
     reset();
 
     probe.click(Some(ClickButton::Left), 2, None);
@@ -251,7 +249,7 @@ fn two_clicks_register_as_a_double_click() {
 #[test]
 #[ignore = "sends mouse input; run with --ignored"]
 fn three_clicks_deliver_three_presses() {
-    let Some(probe) = probe() else { return };
+    let probe = Probe::open();
     reset();
 
     probe.click(Some(ClickButton::Left), 3, None);
@@ -265,7 +263,7 @@ fn three_clicks_deliver_three_presses() {
 #[test]
 #[ignore = "sends mouse input; run with --ignored"]
 fn zero_clicks_hovers_without_pressing() {
-    let Some(probe) = probe() else { return };
+    let probe = Probe::open();
     // Start somewhere else so the move is observable.
     input_sim::set_cursor_pos(probe.centre.0 - 80, probe.centre.1 - 60).expect("cursor");
     reset();
@@ -288,7 +286,7 @@ fn zero_clicks_hovers_without_pressing() {
 #[test]
 #[ignore = "sends mouse input; run with --ignored"]
 fn a_modifier_is_held_during_the_click() {
-    let Some(probe) = probe() else { return };
+    let probe = Probe::open();
 
     reset();
     probe.click(Some(ClickButton::Left), 1, Some("ctrl"));
@@ -313,7 +311,7 @@ fn a_modifier_is_held_during_the_click() {
 #[test]
 #[ignore = "sends mouse input; run with --ignored"]
 fn a_modifier_is_released_afterwards() {
-    let Some(probe) = probe() else { return };
+    let probe = Probe::open();
 
     probe.click(Some(ClickButton::Left), 1, Some("ctrl"));
     reset();
@@ -329,7 +327,7 @@ fn a_modifier_is_released_afterwards() {
 #[test]
 #[ignore = "sends mouse input; run with --ignored"]
 fn an_unknown_modifier_is_rejected_without_clicking() {
-    let Some(probe) = probe() else { return };
+    let probe = Probe::open();
     reset();
 
     let error = click(ClickParams {

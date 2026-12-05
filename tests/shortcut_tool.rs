@@ -6,8 +6,12 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "harness/skip.rs"]
+mod skip;
+
 mod harness;
 
+use skip::not_checked;
 use std::time::Duration;
 
 use harness::{TestApp, desktop_lock, layout};
@@ -17,12 +21,6 @@ use windows_operation_cli::tools::shortcut::{ShortcutParams, shortcut};
 use windows_operation_cli::tools::typing::{CaretPosition, type_at};
 
 const SETTLE: Duration = Duration::from_secs(5);
-
-fn app(title: &str) -> Option<TestApp> {
-    let app = TestApp::launch(title)?;
-    app.wait_until_on_top(Duration::from_secs(3))?;
-    Some(app)
-}
 
 fn press(chord: &str) -> Result<String, String> {
     shortcut(ShortcutParams {
@@ -61,13 +59,11 @@ impl Drop for Preserved {
 fn a_chord_reaches_the_focused_field() {
     let _desktop = desktop_lock();
     if !input_sim::set_clipboard_text("clipboard availability probe") {
-        eprintln!("skipped: the clipboard is held by another process");
+        not_checked("the clipboard is held by another process");
         return;
     }
     let _preserved = Preserved::capture();
-    let Some(app) = app("Shortcut Copy") else {
-        return;
-    };
+    let app = TestApp::launch("Shortcut Copy");
 
     let (x, y) = app.center_of(layout::EDIT);
     let text = "copied through a chord";
@@ -103,9 +99,7 @@ fn a_chord_reaches_the_focused_field() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_chord_that_edits_changes_the_field() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Shortcut Delete") else {
-        return;
-    };
+    let app = TestApp::launch("Shortcut Delete");
 
     let (x, y) = app.center_of(layout::EDIT);
     type_at(x, y, "text to remove", CaretPosition::Idle, true, false).expect("typing failed");
@@ -128,9 +122,7 @@ fn a_chord_that_edits_changes_the_field() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_plus_alias_is_accepted_and_sent() {
     let _desktop = desktop_lock();
-    let Some(_app) = app("Shortcut Plus") else {
-        return;
-    };
+    let _app = TestApp::launch("Shortcut Plus");
     let response = press("ctrl+plus").expect("ctrl+plus should be a valid chord");
     assert!(
         response.contains("ctrl+plus"),

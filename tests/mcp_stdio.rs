@@ -14,7 +14,7 @@ fn assert_tool_error(response: &Value, expected_text: &str) {
 }
 
 #[test]
-fn mcp_contract_preserves_business_errors_and_rejects_invalid_requests() {
+fn mcp_contract_reports_failures_and_rejects_invalid_requests() {
     let mut server = McpServer::spawn("App,Click");
 
     let initialize = server.initialize();
@@ -50,12 +50,14 @@ fn mcp_contract_preserves_business_errors_and_rejects_invalid_requests() {
         "FileSystem",
         json!({"mode": "read", "path": missing.to_string_lossy()}),
     );
-    assert!(read.get("error").is_none(), "{read}");
-    assert_eq!(read["result"]["isError"], json!(false), "{read}");
-    assert!(
-        result_text(&read).contains("Error: File not found"),
-        "{read}"
+    assert_tool_error(&read, "Error: File not found");
+    let readable = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let read = server.call_tool(
+        8,
+        "FileSystem",
+        json!({"mode": "read", "path": readable.to_string_lossy()}),
     );
+    assert_eq!(read["result"]["isError"], json!(false), "{read}");
 
     let timeout = server.call_tool(5, "Snapshot", json!({"timeout_ms": 1}));
     assert_tool_error(&timeout, "timeout_ms");
@@ -79,9 +81,16 @@ fn mcp_contract_preserves_business_errors_and_rejects_invalid_requests() {
 }
 
 #[test]
-fn a_refused_switch_is_an_error() {
+fn an_app_call_that_did_nothing_is_an_error() {
     let mut server = McpServer::spawn("");
     server.initialize();
     let switch = server.call_tool(2, "App", json!({"mode": "switch", "name": "any"}));
     assert_tool_error(&switch, "headed=true");
+    let unknown = "NoSuchWindowAnywhereOnThisDesktop";
+    let resize = server.call_tool(
+        3,
+        "App",
+        json!({"mode": "resize", "name": unknown, "window_size": [400, 300]}),
+    );
+    assert_tool_error(&resize, "not found");
 }

@@ -21,9 +21,7 @@ use windows_operation_cli::window;
 #[ignore = "timing-sensitive; requires an interactive Windows desktop session"]
 fn repeated_foreground_tree_capture_latency() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Snapshot timing") else {
-        return;
-    };
+    let app = TestApp::launch("Snapshot timing");
     app.wait_until_on_top(std::time::Duration::from_secs(3))
         .expect("test window never reached the foreground");
     let params = SnapshotParams {

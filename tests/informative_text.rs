@@ -32,9 +32,7 @@ fn capture_app(app: &TestApp) -> windows_operation_cli::tools::snapshot::Snapsho
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_plain_labels_text_is_captured_without_a_browser() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Informative Text") else {
-        return;
-    };
+    let app = TestApp::launch("Informative Text");
     let result = capture_app(&app);
 
     let informative: Vec<_> = result
@@ -55,9 +53,7 @@ fn a_plain_labels_text_is_captured_without_a_browser() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_label_is_not_listed_as_an_interactive_control() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Label Not Clickable") else {
-        return;
-    };
+    let app = TestApp::launch("Label Not Clickable");
     let result = capture_app(&app);
 
     assert!(
@@ -82,9 +78,7 @@ fn a_label_is_not_listed_as_an_interactive_control() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_rendered_ui_tree_includes_the_label() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Tree Shows Text") else {
-        return;
-    };
+    let app = TestApp::launch("Tree Shows Text");
     let result = capture_app(&app);
     assert!(
         result.text.contains(STATUS_TEXT),
@@ -99,9 +93,7 @@ fn the_rendered_ui_tree_includes_the_label() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_whole_desktop_sweep_skips_informative_text() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Sweep Skips Text") else {
-        return;
-    };
+    let app = TestApp::launch("Sweep Skips Text");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -138,9 +130,7 @@ fn a_whole_desktop_sweep_skips_informative_text() {
 #[ignore = "timing-sensitive; requires an interactive Windows desktop session"]
 fn a_whole_desktop_sweep_completes_within_its_default_budget() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Sweep Budget") else {
-        return;
-    };
+    let app = TestApp::launch("Sweep Budget");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -163,9 +153,7 @@ fn a_whole_desktop_sweep_completes_within_its_default_budget() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn wait_for_text_finds_a_plain_label() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("WaitFor Text") else {
-        return;
-    };
+    let app = TestApp::launch("WaitFor Text");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 

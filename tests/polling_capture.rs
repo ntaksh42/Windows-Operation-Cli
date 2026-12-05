@@ -31,9 +31,7 @@ fn polling_params() -> SnapshotParams {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_polling_capture_sees_the_same_elements_and_titles() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Polling Parity") else {
-        return;
-    };
+    let app = TestApp::launch("Polling Parity");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -108,9 +106,7 @@ fn the_polling_capture_sees_the_same_elements_and_titles() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_full_capture_still_renders_its_response_text() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Full Capture Text") else {
-        return;
-    };
+    let app = TestApp::launch("Full Capture Text");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 

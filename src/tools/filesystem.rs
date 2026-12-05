@@ -1,8 +1,8 @@
 //! `FileSystem` tool: read/write/copy/move/delete/list/search/info operations.
 //!
 //! Relative paths resolve against the user's Desktop folder. All errors are
-//! returned as formatted text (never as an MCP `isError`), matching the
-//! Python reference implementation.
+//! returned as text starting with `Error`, which the server marks as an MCP
+//! `isError`.
 
 use std::fs;
 use std::io;
@@ -99,8 +99,7 @@ pub enum FileSystemMode {
 /// Runs the `FileSystem` tool and returns a caller-facing text response.
 ///
 /// Expected errors (missing files, permission issues, bad parameters) are
-/// returned as `"Error: ..."` text rather than propagated, matching the
-/// Python reference implementation.
+/// returned as `"Error: ..."` text rather than propagated.
 pub fn file_system(params: FileSystemParams) -> String {
     let recursive = match opt_bool(&params.recursive, false) {
         Ok(v) => v,
