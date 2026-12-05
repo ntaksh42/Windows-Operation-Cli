@@ -437,8 +437,12 @@ impl WindowsOperationCliServer {
                 return as_call_result(Err(format!("FileSystem tool panicked: {error}")), audit);
             }
         };
-        audit.finish(text_succeeded(&message));
-        Ok(CallToolResult::success(vec![ContentBlock::text(message)]))
+        let result = if text_succeeded(&message) {
+            Ok(message)
+        } else {
+            Err(message)
+        };
+        as_call_result(result, audit)
     }
 
     #[tool(

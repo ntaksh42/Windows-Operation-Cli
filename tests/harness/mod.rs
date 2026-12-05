@@ -312,6 +312,16 @@ pub mod layout {
     pub const EDIT2: (i32, i32, i32, i32) = (200, 110, 200, 26);
 }
 
+#[track_caller]
+fn no_window(title: &str) -> ! {
+    let locked = if windows_operation_cli::background::session_locked() {
+        " because the session is locked"
+    } else {
+        ""
+    };
+    panic!("the test window {title:?} could not be shown{locked}");
+}
+
 /// How often, and by how much, a window moves away from one that lies over it.
 const MOVES_TO_CLEAR_GROUND: usize = 4;
 const MOVE_TO_CLEAR_GROUND: i32 = 50;
@@ -320,24 +330,27 @@ impl TestApp {
     /// Creates the window on a dedicated thread and waits until it is visible
     /// and in the foreground.
     ///
-    /// Returns `None` when there is no interactive desktop to put a window on
-    /// (a headless CI session), so callers can skip rather than fail.
-    pub fn launch(title: &str) -> Option<Self> {
-        let mut app = Self::create(title, true)?;
+    /// Panics when it does not get there, as on a locked desktop: a test that
+    /// went on without its window would pass without checking anything.
+    #[track_caller]
+    pub fn launch(title: &str) -> Self {
+        let mut app = Self::create(title, true).unwrap_or_else(|| no_window(title));
         // Activation is asynchronous: the window manager raises the window
         // after the creating thread has already reported its origin. Input
         // sent before it is actually in front lands on whatever still covers
         // it.
         for _ in 0..MOVES_TO_CLEAR_GROUND {
             if app.wait_until_on_top(Duration::from_secs(1)).is_some() && app.controls_uncovered() {
-                return Some(app);
+                return app;
             }
             app.move_by(MOVE_TO_CLEAR_GROUND, MOVE_TO_CLEAR_GROUND);
             app.client_origin.x += MOVE_TO_CLEAR_GROUND;
             app.client_origin.y += MOVE_TO_CLEAR_GROUND;
         }
-        app.wait_until_on_top(Duration::from_secs(3))?;
-        Some(app)
+        if app.wait_until_on_top(Duration::from_secs(3)).is_none() {
+            no_window(title);
+        }
+        app
     }
 
     /// Whether clicks at the controls' centers reach this window. A resident
@@ -361,10 +374,13 @@ impl TestApp {
     /// Creates the window behind every other one without activating it, for
     /// tests that send no input and must not disturb whoever is at the desktop.
     #[allow(dead_code)] // each test binary uses its own part of the harness
-    pub fn launch_behind(title: &str) -> Option<Self> {
-        let app = Self::create(title, false)?;
-        app.wait_until(Duration::from_secs(3), || app.is_enumerable())
-            .then_some(app)
+    #[track_caller]
+    pub fn launch_behind(title: &str) -> Self {
+        let app = Self::create(title, false).unwrap_or_else(|| no_window(title));
+        if !app.wait_until(Duration::from_secs(3), || app.is_enumerable()) {
+            no_window(title);
+        }
+        app
     }
 
     fn create(title: &str, in_front: bool) -> Option<Self> {

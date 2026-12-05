@@ -27,9 +27,7 @@ fn snapshot_succeeds_immediately_after_a_window_is_created() {
     // Repeated because the failure was order-dependent: the first window of a
     // process used to succeed and every later one failed.
     for round in 0..4 {
-        let Some(_app) = TestApp::launch(&format!("Settle {round}")) else {
-            return;
-        };
+        let _app = TestApp::launch(&format!("Settle {round}"));
         snapshot::snapshot(&SnapshotParams::default()).unwrap_or_else(|error| {
             panic!("Snapshot failed on round {round} right after launch: {error}")
         });
@@ -40,9 +38,7 @@ fn snapshot_succeeds_immediately_after_a_window_is_created() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_snapshot_taken_at_once_still_finds_the_new_windows_controls() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Settle Contents") else {
-        return;
-    };
+    let app = TestApp::launch("Settle Contents");
 
     // Succeeding is not enough: the scan must cover the new window, not fall
     // back to some other window that was already enumerable.

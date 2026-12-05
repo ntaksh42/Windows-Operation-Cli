@@ -18,20 +18,12 @@ use windows_operation_cli::tools::multi_select::{MultiSelectParams, multi_select
 
 const SETTLE: Duration = Duration::from_secs(5);
 
-fn app(title: &str) -> Option<TestApp> {
-    let app = TestApp::launch(title)?;
-    app.wait_until_on_top(Duration::from_secs(3))?;
-    Some(app)
-}
-
 /// Every field in the batch has to receive its own text.
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn multi_edit_fills_every_field() {
     let _desktop = desktop_lock();
-    let Some(app) = app("MultiEdit Fields") else {
-        return;
-    };
+    let app = TestApp::launch("MultiEdit Fields");
     let (x1, y1) = app.center_of(layout::EDIT);
     let (x2, y2) = app.center_of(layout::EDIT2);
 
@@ -59,9 +51,7 @@ fn multi_edit_fills_every_field() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn multi_edit_carries_non_ascii_text() {
     let _desktop = desktop_lock();
-    let Some(app) = app("MultiEdit Unicode") else {
-        return;
-    };
+    let app = TestApp::launch("MultiEdit Unicode");
     let (x1, y1) = app.center_of(layout::EDIT);
     let (x2, y2) = app.center_of(layout::EDIT2);
 
@@ -90,9 +80,7 @@ fn multi_edit_carries_non_ascii_text() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn multi_edit_replaces_existing_text() {
     let _desktop = desktop_lock();
-    let Some(app) = app("MultiEdit Replace") else {
-        return;
-    };
+    let app = TestApp::launch("MultiEdit Replace");
     let (x, y) = app.center_of(layout::EDIT);
 
     let fill = |text: &str| {
@@ -136,9 +124,7 @@ fn multi_edit_without_targets_is_rejected() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn multi_select_clicks_each_point() {
     let _desktop = desktop_lock();
-    let Some(app) = app("MultiSelect Rows") else {
-        return;
-    };
+    let app = TestApp::launch("MultiSelect Rows");
 
     // Rows are stacked inside the listbox; aim at the first two.
     let (left, top, width, _height) = layout::LISTBOX;

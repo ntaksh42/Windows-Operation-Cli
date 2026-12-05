@@ -10,6 +10,10 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "harness/skip.rs"]
+mod skip;
+
+use skip::not_checked;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -78,6 +82,7 @@ fn edge_executable() -> Option<std::path::PathBuf> {
 }
 
 impl Browser {
+    /// `None` when Edge is not installed.
     fn open() -> Option<Self> {
         let executable = edge_executable()?;
         // A dedicated profile directory keeps this out of the user's own
@@ -89,7 +94,7 @@ impl Browser {
         let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let profile =
             std::env::temp_dir().join(format!("wocli-dom-probe-{}-{unique}", std::process::id()));
-        let child = Command::new(executable)
+        let spawned = Command::new(executable)
             .args([
                 "--new-window",
                 "--no-first-run",
@@ -101,8 +106,8 @@ impl Browser {
                 &probe_page(),
             ])
             .spawn()
-            .ok()?;
-        let spawned = child.id();
+            .map(|child| child.id())
+            .expect("Edge did not start");
 
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -134,7 +139,7 @@ impl Browser {
                 let _ = Command::new("taskkill")
                     .args(["/PID", &spawned.to_string(), "/F", "/T"])
                     .output();
-                return None;
+                panic!("Edge did not open the probe page");
             }
             std::thread::sleep(Duration::from_millis(300));
         }
@@ -212,7 +217,7 @@ fn capture_plain() -> SnapshotResult {
 fn dom_capture_reads_the_page_body() {
     let _desktop = desktop_lock();
     let Some(_browser) = Browser::open() else {
-        eprintln!("skipped: Edge did not open the probe page");
+        not_checked("Edge is not installed");
         return;
     };
     let result = capture_dom();
@@ -258,7 +263,7 @@ fn dom_capture_reads_the_page_body() {
 fn a_browser_without_use_dom_still_reports_its_chrome() {
     let _desktop = desktop_lock();
     let Some(browser) = Browser::open() else {
-        eprintln!("skipped: Edge did not open the probe page");
+        not_checked("Edge is not installed");
         return;
     };
     let result = capture_plain();
@@ -280,7 +285,7 @@ fn a_browser_without_use_dom_still_reports_its_chrome() {
 fn page_control_coordinates_fall_inside_the_browser_window() {
     let _desktop = desktop_lock();
     let Some(browser) = Browser::open() else {
-        eprintln!("skipped: Edge did not open the probe page");
+        not_checked("Edge is not installed");
         return;
     };
     let result = capture_dom();

@@ -29,21 +29,13 @@ fn params(mode: AppMode) -> AppParams {
     }
 }
 
-fn launch_app(title: &str) -> Option<TestApp> {
-    let app = TestApp::launch(title)?;
-    app.wait_until_on_top(Duration::from_secs(3))?;
-    Some(app)
-}
-
 /// Resize has to move and size the window it names.
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn resize_moves_and_sizes_the_named_window() {
     let _desktop = desktop_lock();
     let title = "App Resize";
-    let Some(harness) = launch_app(title) else {
-        return;
-    };
+    let harness = TestApp::launch(title);
 
     let response = app(AppParams {
         name: Some(title.to_string()),
@@ -74,9 +66,7 @@ fn resize_moves_and_sizes_the_named_window() {
 fn resize_leaves_unspecified_bounds_alone() {
     let _desktop = desktop_lock();
     let title = "App Partial Resize";
-    let Some(harness) = launch_app(title) else {
-        return;
-    };
+    let harness = TestApp::launch(title);
 
     app(AppParams {
         name: Some(title.to_string()),
@@ -125,11 +115,8 @@ fn resize_leaves_unspecified_bounds_alone() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn switch_brings_the_named_window_forward() {
     let _desktop = desktop_lock();
-    let first = launch_app("App Switch First");
-    let Some(first) = first else { return };
-    let Some(second) = launch_app("App Switch Second") else {
-        return;
-    };
+    let first = TestApp::launch("App Switch First");
+    let second = TestApp::launch("App Switch Second");
     // The second window is in front now; ask for the first one back.
     assert!(
         second.wait_until(Duration::from_secs(3), || {
@@ -165,19 +152,15 @@ fn switch_brings_the_named_window_forward() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn ambiguous_switch_does_not_capture_an_unrelated_window() {
     let _desktop = desktop_lock();
-    let Some(_first) = launch_app("App Duplicate") else {
-        return;
-    };
-    let Some(second) = launch_app("App Duplicate") else {
-        return;
-    };
+    let _first = TestApp::launch("App Duplicate");
+    let second = TestApp::launch("App Duplicate");
 
     let response = app(AppParams {
         name: Some("App Duplicate".to_string()),
         snapshot: Some(BoolOrString::Bool(true)),
         ..params(AppMode::Switch)
     })
-    .expect("switch returned an unexpected error");
+    .expect_err("an ambiguous name must not be switched to");
     assert!(response.contains("ambiguous"), "{response}");
     assert!(!response.contains("UI Tree:"), "{response}");
     assert_eq!(
@@ -190,9 +173,7 @@ fn ambiguous_switch_does_not_capture_an_unrelated_window() {
 #[ignore = "timing-sensitive; requires an interactive Windows desktop session"]
 fn repeated_switch_with_snapshot_latency() {
     let _desktop = desktop_lock();
-    let Some(_harness) = launch_app("App Switch Timing") else {
-        return;
-    };
+    let _harness = TestApp::launch("App Switch Timing");
     let call = || {
         app(AppParams {
             name: Some("App Switch Timing".to_string()),
@@ -223,7 +204,7 @@ fn an_unknown_window_name_is_reported() {
         name: Some("NoSuchWindowAnywhereOnThisDesktop".to_string()),
         ..params(AppMode::Switch)
     })
-    .expect("switch returned an unexpected error");
+    .expect_err("switching to an unknown window must not succeed");
     assert!(
         response.contains("not found"),
         "an unknown window should be reported: {response}"
@@ -285,7 +266,7 @@ fn a_bounds_pair_of_the_wrong_length_is_rejected() {
 #[test]
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn launch_without_a_name_is_reported() {
-    let response = app(params(AppMode::Launch)).expect("launch returned an unexpected error");
+    let response = app(params(AppMode::Launch)).expect_err("launching nothing must not succeed");
     assert!(
         response.contains("name is required"),
         "unexpected response: {response}"

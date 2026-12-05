@@ -7,6 +7,10 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "harness/skip.rs"]
+mod skip;
+
+use skip::not_checked;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -118,7 +122,7 @@ fn capture(title: &str) -> Vec<ElementNode> {
 fn text_typed_into_notepad_registers_as_an_edit() {
     let _desktop = desktop_lock();
     let Some(notepad) = Notepad::open("edit") else {
-        eprintln!("skipped: Notepad did not open the scratch file");
+        not_checked("Notepad did not open the scratch file");
         return;
     };
     let title = notepad.title();
@@ -171,7 +175,7 @@ fn text_typed_into_notepad_registers_as_an_edit() {
 fn long_text_arrives_whole_in_a_real_editor() {
     let _desktop = desktop_lock();
     let Some(notepad) = Notepad::open("long") else {
-        eprintln!("skipped: Notepad did not open the scratch file");
+        not_checked("Notepad did not open the scratch file");
         return;
     };
     let title = notepad.title();
@@ -221,7 +225,7 @@ fn long_text_arrives_whole_in_a_real_editor() {
 fn wait_for_sees_a_real_applications_window() {
     let _desktop = desktop_lock();
     let Some(notepad) = Notepad::open("waitfor") else {
-        eprintln!("skipped: Notepad did not open the scratch file");
+        not_checked("Notepad did not open the scratch file");
         return;
     };
     let title = notepad.title();
@@ -245,7 +249,7 @@ fn wait_for_sees_a_real_applications_window() {
 fn repeated_captures_of_an_idle_window_agree() {
     let _desktop = desktop_lock();
     let Some(notepad) = Notepad::open("stable") else {
-        eprintln!("skipped: Notepad did not open the scratch file");
+        not_checked("Notepad did not open the scratch file");
         return;
     };
     let title = notepad.title();

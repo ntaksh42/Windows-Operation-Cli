@@ -60,7 +60,13 @@ struct Probe {
 }
 
 impl Probe {
-    fn open() -> Option<Self> {
+    /// Opens the window in front. Fails when it does not get there, as input
+    /// would then reach another window and the test would measure nothing.
+    fn open() -> Self {
+        Self::try_open().expect("the probe window could not take the foreground")
+    }
+
+    fn try_open() -> Option<Self> {
         unsafe {
             let instance = GetModuleHandleW(None).ok()?;
             let class = w!("WindowsOperationCliMoveProbe");
@@ -215,10 +221,7 @@ fn a_move_leaves_the_cursor_at_the_target() {
 #[test]
 #[ignore = "moves the mouse cursor; run with --ignored"]
 fn a_drag_presses_moves_and_releases() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
     reset();
 
     let from = probe.point(0.25, 0.3);
@@ -256,10 +259,7 @@ fn a_drag_presses_moves_and_releases() {
 #[test]
 #[ignore = "moves the mouse cursor; run with --ignored"]
 fn a_drag_does_not_leave_the_button_held() {
-    let Some(probe) = Probe::open() else {
-        eprintln!("skipped: the probe window could not take the foreground");
-        return;
-    };
+    let probe = Probe::open();
 
     let from = probe.point(0.3, 0.3);
     let to = probe.point(0.7, 0.6);

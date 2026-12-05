@@ -21,12 +21,6 @@ use windows_operation_cli::{state, window};
 
 const SETTLE: Duration = Duration::from_secs(8);
 
-fn app(title: &str) -> Option<TestApp> {
-    let app = TestApp::launch(title)?;
-    app.wait_until_on_top(Duration::from_secs(3))?;
-    Some(app)
-}
-
 /// Types `text` into the edit field, optionally clearing first.
 fn type_into(app: &TestApp, text: &str, caret: CaretPosition, clear: bool) {
     let (x, y) = app.center_of(layout::EDIT);
@@ -38,9 +32,7 @@ fn type_into(app: &TestApp, text: &str, caret: CaretPosition, clear: bool) {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_caret_position_decides_where_text_lands() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Caret Placement") else {
-        return;
-    };
+    let app = TestApp::launch("Caret Placement");
 
     type_into(&app, "middle", CaretPosition::Idle, true);
     assert!(app.wait_until(SETTLE, || app.edit_text() == "middle"));
@@ -65,9 +57,7 @@ fn the_caret_position_decides_where_text_lands() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn press_enter_follows_the_text() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Type Enter") else {
-        return;
-    };
+    let app = TestApp::launch("Type Enter");
     let (x, y) = app.center_of(layout::EDIT);
 
     // A single-line EDIT swallows the Enter rather than adding a newline, so
@@ -85,9 +75,7 @@ fn press_enter_follows_the_text() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn typing_nothing_leaves_the_field_alone() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Type Empty") else {
-        return;
-    };
+    let app = TestApp::launch("Type Empty");
 
     type_into(&app, "existing", CaretPosition::Idle, true);
     assert!(app.wait_until(SETTLE, || app.edit_text() == "existing"));
@@ -107,9 +95,7 @@ fn typing_nothing_leaves_the_field_alone() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn clearing_with_no_text_empties_the_field() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Type Clear") else {
-        return;
-    };
+    let app = TestApp::launch("Type Clear");
 
     type_into(&app, "to be removed", CaretPosition::Idle, true);
     assert!(app.wait_until(SETTLE, || app.edit_text() == "to be removed"));
@@ -133,9 +119,7 @@ fn clearing_with_no_text_empties_the_field() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn text_over_the_paste_threshold_arrives_whole() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Type Long") else {
-        return;
-    };
+    let app = TestApp::launch("Type Long");
 
     // Far enough over the threshold that a truncation would be unmistakable.
     let text = "START-".to_string() + &"0123456789".repeat(60) + "-END";
@@ -156,9 +140,7 @@ fn text_over_the_paste_threshold_arrives_whole() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn whitespace_is_typed_as_given() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Type Whitespace") else {
-        return;
-    };
+    let app = TestApp::launch("Type Whitespace");
 
     let text = "  spaced  out  ";
     type_into(&app, text, CaretPosition::Idle, true);
@@ -175,9 +157,7 @@ fn whitespace_is_typed_as_given() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn characters_special_to_sendkeys_are_literal() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Type Special") else {
-        return;
-    };
+    let app = TestApp::launch("Type Special");
 
     // `SendKeys` reads these as syntax; `KEYEVENTF_UNICODE` and `Ctrl+V` do
     // not, and neither should this tool.
@@ -238,9 +218,7 @@ impl Drop for FloatingButton {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_click_that_another_program_takes_stops_the_typing() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Typing Covered Point") else {
-        return;
-    };
+    let app = TestApp::launch("Typing Covered Point");
     let _button = FloatingButton::over(&app);
 
     let (x, y) = app.center_of(layout::EDIT);
@@ -256,9 +234,7 @@ fn a_click_that_another_program_takes_stops_the_typing() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_field_with_its_middle_covered_is_typed_into_by_id() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Typing Covered Field") else {
-        return;
-    };
+    let app = TestApp::launch("Typing Covered Field");
     let _button = FloatingButton::over(&app);
     snapshot(&SnapshotParams::default()).expect("Snapshot failed");
     let (_, y) = app.center_of(layout::EDIT);

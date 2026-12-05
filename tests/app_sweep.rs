@@ -13,6 +13,10 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "harness/skip.rs"]
+mod skip;
+
+use skip::not_checked;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -223,7 +227,7 @@ fn assert_capture_is_usable(app: &App, label: &str, result: &SnapshotResult) {
 fn notepad_is_capturable() {
     let _desktop = desktop_lock();
     let Some(app) = App::launch("notepad.exe", &[], "メモ帳") else {
-        eprintln!("skipped: Notepad did not appear");
+        not_checked("Notepad did not appear");
         return;
     };
     let result = capture_window("メモ帳");
@@ -239,7 +243,7 @@ fn notepad_is_capturable() {
 fn a_packaged_app_is_reachable_by_its_title() {
     let _desktop = desktop_lock();
     let Some(app) = App::launch("cmd", &["/c", "start", "", "ms-settings:"], "設定") else {
-        eprintln!("skipped: Settings did not appear");
+        not_checked("Settings did not appear");
         return;
     };
     let result = capture_window("設定");
@@ -264,7 +268,7 @@ fn a_packaged_app_is_reachable_by_its_title() {
 fn calculator_exposes_its_buttons_and_its_readout() {
     let _desktop = desktop_lock();
     let Some(app) = App::launch("calc.exe", &[], "電卓") else {
-        eprintln!("skipped: Calculator did not appear");
+        not_checked("Calculator did not appear");
         return;
     };
     let result = capture_window("電卓");
@@ -288,7 +292,7 @@ fn calculator_exposes_its_buttons_and_its_readout() {
 fn registry_editor_is_capturable() {
     let _desktop = desktop_lock();
     let Some(app) = App::launch("regedit.exe", &[], "レジストリ エディター") else {
-        eprintln!("skipped: Registry Editor did not appear (it may need elevation)");
+        not_checked("Registry Editor did not appear (it may need elevation)");
         return;
     };
     let result = capture_window("レジストリ エディター");
@@ -309,14 +313,14 @@ fn registry_editor_is_capturable() {
 fn an_elevated_window_is_reported_as_blocked_not_empty() {
     let _desktop = desktop_lock();
     if windows_operation_cli::win::is_elevated() {
-        eprintln!("skipped: this session is elevated, so nothing is hidden from it");
+        not_checked("this session is elevated, so nothing is hidden from it");
         return;
     }
     let Some(elevated) = window::list_current_windows()
         .into_iter()
         .find(|candidate| windows_operation_cli::win::runs_at_higher_integrity(candidate.pid))
     else {
-        eprintln!("skipped: no elevated window is open to test against");
+        not_checked("no elevated window is open to test against");
         return;
     };
     eprintln!("using elevated window {:?}", elevated.title);
@@ -344,7 +348,7 @@ fn an_elevated_window_is_reported_as_blocked_not_empty() {
 fn paint_is_capturable() {
     let _desktop = desktop_lock();
     let Some(app) = App::launch("mspaint.exe", &[], "ペイント") else {
-        eprintln!("skipped: Paint did not appear");
+        not_checked("Paint did not appear");
         return;
     };
     let result = capture_window("ペイント");

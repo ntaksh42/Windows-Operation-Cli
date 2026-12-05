@@ -37,9 +37,7 @@ fn type_into_edit(app: &TestApp, text: &str) -> Duration {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn japanese_text_arrives_verbatim() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Japanese Typing") else {
-        return;
-    };
+    let app = TestApp::launch("Japanese Typing");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -64,9 +62,7 @@ fn japanese_text_arrives_verbatim() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn mixed_script_text_arrives_verbatim() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Mixed Typing") else {
-        return;
-    };
+    let app = TestApp::launch("Mixed Typing");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -80,9 +76,7 @@ fn mixed_script_text_arrives_verbatim() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn json_text_arrives_verbatim_and_quickly() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("JSON Typing") else {
-        return;
-    };
+    let app = TestApp::launch("JSON Typing");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 
@@ -106,9 +100,7 @@ fn json_text_arrives_verbatim_and_quickly() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn short_text_still_arrives_verbatim() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Short Typing") else {
-        return;
-    };
+    let app = TestApp::launch("Short Typing");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
 

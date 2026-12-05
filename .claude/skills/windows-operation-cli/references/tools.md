@@ -239,7 +239,7 @@ Polls without screenshots; returns as soon as the condition holds. Timeout retur
 | window_size | [w,h]? | | resize |
 | snapshot | bool | false | launch/resize/switch: append the window's Snapshot (with element ids) to the response |
 
-Mixing parameters across modes is an error. `launch` resolves the name via Start Menu apps and waits up to 10 s for the window, which opens behind the user's unless `headed`. `switch` needs `headed`. `launch_executable` returns JSON `{pid, executable, args, cwd}`.
+Mixing parameters across modes is an error. `launch` resolves the name via Start Menu apps and waits up to 10 s for the window, which opens behind the user's unless `headed`. `switch` needs `headed`. `launch_executable` returns JSON `{pid, executable, args, cwd}`. A call that did nothing, such as an unknown name or a resize of a maximized window, is a tool error (`isError`).
 
 ## System
 
@@ -273,7 +273,7 @@ Copy/move reject identical paths, hard-link aliases, and overlapping directory t
 | encoding | string | utf-8 | WHATWG label — utf-8, utf-16le, shift_jis, windows-1252 |
 | show_hidden | bool | false | |
 
-read caps at 10 MB. list/search cap at 500 entries. Errors come back as formatted strings ("Error: File not found: ..."), not protocol errors.
+read caps at 10 MB. list/search cap at 500 entries. A failure is a tool error (`isError`) whose text starts with `Error` ("Error: File not found: ...").
 
 **`edit` mode** replaces one exact occurrence, which is what makes it safe to apply blind: `old_text` must match **exactly once**, or nothing is written. Zero matches report the closest line ("Error: old_text was not found in ... Closest line: 4: bravo-two"), several report the count ("matched 2 occurrences ... expected exactly one"). Prefer it over read-modify-`write` for a small change — `write` replaces the whole file, so a stale read silently discards concurrent edits.
 

@@ -53,9 +53,7 @@ fn lit_fraction(image: &image::RgbaImage) -> f64 {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_recording_is_an_animated_gif_of_the_desktop() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Record Desktop Mover") else {
-        return;
-    };
+    let app = TestApp::launch("Record Desktop Mover");
     let path = temp_gif("record");
 
     record(params("start", Some(&path))).expect("start failed");
@@ -126,9 +124,7 @@ fn a_second_start_is_refused_until_the_first_stops() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_window_recording_shows_that_window() {
     let _desktop = desktop_lock();
-    let Some(_app) = TestApp::launch("Record Window Target") else {
-        return;
-    };
+    let _app = TestApp::launch("Record Window Target");
     let path = temp_gif("window");
 
     let mut start = params("start", Some(&path));

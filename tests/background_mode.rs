@@ -68,9 +68,7 @@ fn type_params(label: u64, text: &str, clear: bool, caret: CaretPosition) -> Typ
 fn typing_sets_the_field_without_moving_the_cursor() {
     let _desktop = desktop_lock();
     let title = "Background Type";
-    let Some(app) = TestApp::launch_behind(title) else {
-        return;
-    };
+    let app = TestApp::launch_behind(title);
     let _mode = BackgroundMode::on();
     let edit = edit_nodes(&app, title)
         .into_iter()
@@ -116,9 +114,7 @@ fn typing_sets_the_field_without_moving_the_cursor() {
 fn multi_edit_fills_fields_by_label_and_by_coordinates() {
     let _desktop = desktop_lock();
     let title = "Background MultiEdit";
-    let Some(app) = TestApp::launch_behind(title) else {
-        return;
-    };
+    let app = TestApp::launch_behind(title);
     let _mode = BackgroundMode::on();
     let edits = edit_nodes(&app, title);
     assert!(
@@ -157,9 +153,7 @@ fn multi_edit_fills_fields_by_label_and_by_coordinates() {
 fn input_only_tools_refuse_instead_of_sending_input() {
     let _desktop = desktop_lock();
     let title = "Background Refusals";
-    let Some(app) = TestApp::launch_behind(title) else {
-        return;
-    };
+    let app = TestApp::launch_behind(title);
     let _mode = BackgroundMode::on();
     let edit = edit_nodes(&app, title).remove(0);
     app.drain_events();

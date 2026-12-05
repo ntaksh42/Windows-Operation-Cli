@@ -32,9 +32,7 @@ fn capture_desktop() -> SnapshotResult {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_modal_dialogs_controls_are_captured() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Modal Controls") else {
-        return;
-    };
+    let app = TestApp::launch("Modal Controls");
     let modal = app
         .show_modal(Duration::from_secs(3))
         .expect("the modal dialog never appeared");
@@ -69,9 +67,7 @@ fn a_modal_dialogs_controls_are_captured() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_blocked_owners_controls_are_not_offered_as_clickable() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Modal Blocks Owner") else {
-        return;
-    };
+    let app = TestApp::launch("Modal Blocks Owner");
 
     // Baseline: the owner's button is offered before the dialog goes up.
     let before = capture_desktop();
@@ -104,9 +100,7 @@ fn the_blocked_owners_controls_are_not_offered_as_clickable() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_blocked_owners_text_is_still_readable() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Modal Text Readable") else {
-        return;
-    };
+    let app = TestApp::launch("Modal Text Readable");
     app.show_modal(Duration::from_secs(3))
         .expect("the modal dialog never appeared");
     let _guard = ModalGuard(&app);
@@ -141,9 +135,7 @@ fn the_blocked_owners_text_is_still_readable() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_response_names_the_modal_dialog() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Modal Named") else {
-        return;
-    };
+    let app = TestApp::launch("Modal Named");
     app.show_modal(Duration::from_secs(3))
         .expect("the modal dialog never appeared");
     let _guard = ModalGuard(&app);

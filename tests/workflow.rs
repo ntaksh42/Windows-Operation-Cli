@@ -25,12 +25,6 @@ use windows_operation_cli::tools::wait_for::{WaitForParams, wait_for};
 
 const SETTLE: Duration = Duration::from_secs(5);
 
-fn app(title: &str) -> Option<TestApp> {
-    let app = TestApp::launch(title)?;
-    app.wait_until_on_top(Duration::from_secs(3))?;
-    Some(app)
-}
-
 /// Captures the window and returns its elements, as a caller would before
 /// deciding what to act on.
 fn look(app: &TestApp) -> Vec<ElementNode> {
@@ -64,9 +58,7 @@ fn find<'a>(nodes: &'a [ElementNode], name: &str) -> &'a ElementNode {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_capture_then_act_loop_holds_together() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Workflow Loop") else {
-        return;
-    };
+    let app = TestApp::launch("Workflow Loop");
 
     // 1. Look, and type into the field the capture found.
     let nodes = look(&app);
@@ -122,9 +114,7 @@ fn a_capture_then_act_loop_holds_together() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn several_actions_run_off_one_capture() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Workflow One Capture") else {
-        return;
-    };
+    let app = TestApp::launch("Workflow One Capture");
     let nodes = look(&app);
 
     let checkbox = find(&nodes, CHECKBOX_TEXT).element_id;
@@ -175,9 +165,7 @@ fn several_actions_run_off_one_capture() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn ids_from_a_superseded_capture_are_refused() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Workflow Stale Ids") else {
-        return;
-    };
+    let app = TestApp::launch("Workflow Stale Ids");
 
     let first = look(&app);
     let stale = find(&first, BUTTON_TEXT).element_id;
@@ -204,9 +192,7 @@ fn ids_from_a_superseded_capture_are_refused() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn typing_into_two_fields_in_turn_keeps_them_separate() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Workflow Two Fields") else {
-        return;
-    };
+    let app = TestApp::launch("Workflow Two Fields");
 
     for (rect, text) in [
         (layout::EDIT, "field one text"),
@@ -240,9 +226,7 @@ fn typing_into_two_fields_in_turn_keeps_them_separate() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn coordinate_and_id_calls_mix() {
     let _desktop = desktop_lock();
-    let Some(app) = app("Workflow Mixed") else {
-        return;
-    };
+    let app = TestApp::launch("Workflow Mixed");
     let nodes = look(&app);
     let button = find(&nodes, BUTTON_TEXT).element_id;
 

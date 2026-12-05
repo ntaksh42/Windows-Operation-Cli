@@ -169,14 +169,8 @@ fn click_lands_within_two_pixels() {
         })
     };
     if hit.0 as isize != hwnd {
-        // Something else owns the pixel this test would click, so the
-        // measurement would describe that window rather than this one. That is
-        // the desktop's state — another app taking the foreground, a lock
-        // screen, a full-screen overlay — not a defect in click accuracy.
-        eprintln!(
-            "skipped: {hwnd:#x} never reached the foreground; {:#x} owns the target pixel",
-            hit.0 as isize
-        );
+        // Something else owns the pixel this test would click, so there is
+        // nothing to measure: the state of the desktop, not of the click.
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                 Some(HWND(hwnd as *mut _)),
@@ -185,7 +179,10 @@ fn click_lands_within_two_pixels() {
                 LPARAM(0),
             );
         }
-        return;
+        panic!(
+            "{hwnd:#x} never reached the foreground; {:#x} owns the target pixel",
+            hit.0 as isize
+        );
     }
 
     input_sim::click_once(

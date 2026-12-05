@@ -5,7 +5,7 @@ Rust 再実装の基準仕様。元実装: E:\Windows-MCP\src\windows_mcp\
 ## 全体方針（Rust 版での適用）
 
 - MCP クライアント（特に Claude Desktop）は配列や bool を JSON 文字列で送ることがある。パラメータは `bool` / `Vec<i32>` に加え、JSON 文字列フォールバックを受け付けること（Python 版の `_as_bool` / `_as_loc` 相当）。
-- 期待されるエラー（ファイル未存在など）は整形済み文字列で返す。想定外の例外は MCP の isError として返す。
+- 期待されるエラー（ファイル未存在など）は整形済み文字列で返す。App と FileSystem では、この文字列にも isError を付ける。想定外の例外は MCP の isError として返す。
 - Rust 版では PostHog テレメトリは実装しない（自分用のため不要）。
 - マウス・キーボード・フォーカスは、呼び出しに `headed: bool=true` があるときだけ使う。対象は InvokeElement / Click / Type / Scroll / Move / Shortcut / MultiSelect / MultiEdit / App。省略時は UI Automation とウィンドウメッセージで背面のウィンドウを操作し、それでは実行できない呼び出しはエラーにする。操作から 3 秒間は `LockSetForegroundWindow` でアプリが前面に出るのを防ぎ（クリック、Alt、Windows キーで解除する）、それでも前面に出た場合は元のウィンドウを前面に戻す。`WINDOWS_MCP_BACKGROUND=1` とロック中のセッションでは `headed=true` も拒否し、`WINDOWS_MCP_BACKGROUND=0` では常に入力を使う。以下の各節にある座標クリックやキー入力の手順は、入力を使う場合のもの。
 - fuzzy マッチ: App/ウィンドウ名は score_cutoff 70、Process 名フィルタは partial_ratio > 60。Rust では rapidfuzz 系クレートで同等に。
@@ -30,8 +30,9 @@ modes: launch / launch_executable / resize / switch
 - モード外パラメータ混在は ValueError。
 - launch_executable: `Popen([exe,*args], shell=False, stdio=null)` 相当 → JSON `{"pid","executable","args","cwd"}` を返す。
 - launch: Get-StartApps (PowerShell) で列挙 → fuzzy(70) → パスなら Start-Process、AppID なら ShellExecute で `shell:AppsFolder\<AppID>`（失敗時は "Invalid app identifier"）。一覧はプロセス内にキャッシュし（サーバー起動時にバックグラウンドで取得、App 無効時は取得しない）、名前が見つからない時だけ取り直す。起動後 PID→ウィンドウ出現を最大 10 秒待つ。起動前から存在したウィンドウは、1.5 秒経っても新しいウィンドウが現れない場合のみ採用する。snapshot=true では要素数が 2 回続けて同じになるまで（最大 3 秒）撮り直す。応答: `"{Name} launched."` / `"Launching {Name} sent, but window not detected yet."` / `"{name} not found in start menu."`
-- resize: MoveWindow。minimized/maximized なら拒否文字列。応答 `"{name} resized to {w}x{h} at {x},{y}."`
+- resize: MoveWindow。minimized/maximized なら拒否する。応答 `"{name} resized to {w}x{h} at {x},{y}."`
 - switch: AttachThreadInput + SetForegroundWindow + BringWindowToTop + SetWindowPos。応答 `"Switched to {Name} window."` 等。
+- 対象が見つからない、起動・サイズ変更・切り替えができないなど、何も実行しなかった場合は isError を返す。起動を指示したがウィンドウをまだ検出していない場合は成功とする。
 
 ## 2. DisplayInventory
 
@@ -74,7 +75,7 @@ modes: read / write / copy / move / delete / list / search / info
 | encoding | string | "utf-8" |
 | show_hidden | bool | false |
 
-- read: 10 MB 上限。`"File: {path}\n{content}"` / 行範囲時 `"Lines {s}-{e} of {total}:"`。エラーは `"Error: File not found: ..."` 等の整形文字列（raise しない）。
+- read: 10 MB 上限。`"File: {path}\n{content}"` / 行範囲時 `"Lines {s}-{e} of {total}:"`。エラーは `"Error: File not found: ..."` 等の整形文字列で、isError を付ける。
 - write: 親 dir 自動作成。`"Written to {path} ({size:,} bytes)"` / append 時 `"Appended to ..."`。
 - copy: copy2/copytree。dest 存在 && !overwrite はエラー文字列。
 - delete: dir 非空は recursive 必須。
@@ -350,7 +351,7 @@ Rust では windows crate の WinRT (Windows.UI.Notifications) 直呼びで可�
 ## Rust 版の保全・検証契約
 
 - MCP からの入力操作は操作全体を直列化する。バッチのラベル対象は実行直前にも再検証し、失敗時は完了件数を返す。
-- Snapshot/Screenshot の構造的な引数エラーは isError。ファイル未存在などの業務エラーの文字列応答は維持する。同期のシステム操作は blocking pool で実行する。
+- Snapshot/Screenshot の構造的な引数エラーは isError。App と FileSystem の失敗も isError。そのほかのツールの業務エラーは文字列応答のまま。同期のシステム操作は blocking pool で実行する。
 - FileSystem copy/move は同一実体・親子パスを拒否する。上書き copy は兄弟領域で完成してから置換し、directory move は置換失敗時に元のコピー先を復元する。
 - write/edit は表現不能文字を拒否する。edit は不正バイトを拒否し、元の BOM と BOM が指定するエンコーディングを保持する。
 - list/search は走査 100000 件を上限とし、配下の読取失敗・走査打切りを表示する。再帰 list の show_hidden=false は dot directory 配下へ降りない。content search は sensitive 名・解決先、10 MiB 超、読取不能のファイルをスキップして件数を表示し、マッチ行は 1000 文字まで返す。

@@ -13,6 +13,10 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "harness/skip.rs"]
+mod skip;
+
+use skip::not_checked;
 use std::time::Duration;
 
 use windows_operation_cli::capture::{Backend, capture_rect_with_backend};
@@ -59,7 +63,7 @@ fn lit_fraction(image: &image::RgbaImage) -> f64 {
 #[ignore = "requires Microsoft PC Manager to be running; run with --ignored"]
 fn both_backends_capture_a_third_party_window() {
     let Some(app) = find_app() else {
-        eprintln!("skipped: {APP_TITLE} is not running");
+        not_checked(&format!("{APP_TITLE} is not running"));
         return;
     };
     window::switch_to(app.handle);
@@ -94,7 +98,7 @@ fn both_backends_capture_a_third_party_window() {
 #[ignore = "requires Microsoft PC Manager to be running; run with --ignored"]
 fn auto_returns_a_usable_capture_of_a_third_party_window() {
     let Some(app) = find_app() else {
-        eprintln!("skipped: {APP_TITLE} is not running");
+        not_checked(&format!("{APP_TITLE} is not running"));
         return;
     };
     window::switch_to(app.handle);
@@ -118,7 +122,7 @@ fn auto_returns_a_usable_capture_of_a_third_party_window() {
 #[ignore = "requires Microsoft PC Manager to be running; run with --ignored"]
 fn snapshot_finds_actionable_controls_in_a_third_party_app() {
     let Some(app) = find_app() else {
-        eprintln!("skipped: {APP_TITLE} is not running");
+        not_checked(&format!("{APP_TITLE} is not running"));
         return;
     };
     window::switch_to(app.handle);
@@ -179,7 +183,7 @@ fn snapshot_finds_actionable_controls_in_a_third_party_app() {
 #[ignore = "requires Microsoft PC Manager to be running; run with --ignored"]
 fn element_identity_resolves_in_a_third_party_app() {
     let Some(app) = find_app() else {
-        eprintln!("skipped: {APP_TITLE} is not running");
+        not_checked(&format!("{APP_TITLE} is not running"));
         return;
     };
     window::switch_to(app.handle);

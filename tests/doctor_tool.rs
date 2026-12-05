@@ -9,6 +9,10 @@
 
 #![cfg(target_os = "windows")]
 
+#[path = "harness/skip.rs"]
+mod skip;
+
+use skip::not_checked;
 use windows_operation_cli::capture::{Backend, capture_rect_with_backend, virtual_screen_rect};
 use windows_operation_cli::params::BoolOrString;
 use windows_operation_cli::tools::doctor::doctor;
@@ -81,7 +85,7 @@ fn blockers_match_the_failed_checks() {
 fn the_dxgi_claim_matches_what_a_capture_produces() {
     let value = report();
     if value["checks"]["dxgi"] != true {
-        eprintln!("skipped: this session reports DXGI as unavailable");
+        not_checked("this session reports DXGI as unavailable");
         return;
     }
 
@@ -147,7 +151,7 @@ fn the_monitor_count_matches_the_displays_a_capture_accepts() {
 fn the_named_shell_can_be_run() {
     let value = report();
     let Some(shell) = value["checks"]["powershell"].as_str() else {
-        eprintln!("skipped: no shell was found on this machine");
+        not_checked("no shell was found on this machine");
         return;
     };
 

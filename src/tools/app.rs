@@ -50,10 +50,8 @@ pub struct AppParams {
     pub snapshot: Option<BoolOrString>,
 }
 
-/// Dispatches to the mode-specific handler. `Err` results are structural/
-/// validation failures that surface as MCP tool errors (isError); `Ok`
-/// results (including "application not found"-style messages) are the
-/// tool's normal text response, matching the Python reference.
+/// Dispatches to the mode-specific handler. `Err` means that the call did not do
+/// what it was asked to, and surfaces as an MCP tool error (isError).
 pub fn app(params: AppParams) -> Result<String, String> {
     let AppParams {
         mode,
@@ -102,7 +100,7 @@ pub fn app(params: AppParams) -> Result<String, String> {
         AppMode::Resize => resize(name.as_deref(), window_loc, window_size),
         AppMode::Switch => switch(name.as_deref()),
         AppMode::LaunchExecutable => unreachable!("handled above"),
-    };
+    }?;
     // Without a window to capture, only a launch that was free to take the
     // foreground can expect its window there.
     let foreground_is_ours = mode == AppMode::Launch && crate::background::reason().is_none();
@@ -169,18 +167,19 @@ fn to_pair(value: Option<ListOrString<i32>>, field: &str) -> Result<Option<(i32,
     }
 }
 
-/// The response text, and the window it concerns when there is one.
-type Outcome = (String, Option<isize>);
+/// The response text and the window it concerns when there is one, or why
+/// the call failed.
+type Outcome = Result<(String, Option<isize>), String>;
 
 fn launch(name: Option<&str>) -> Outcome {
     let Some(name) = name else {
-        return (r#"name is required for mode="launch""#.to_string(), None);
+        return Err(r#"name is required for mode="launch""#.to_string());
     };
     let existing: Vec<isize> = window::list_windows().iter().map(|w| w.handle).collect();
     let guard = FrontGuard::for_launch();
     let (response, status, pid, matched_name) = apps::launch_app(name);
     if status != 0 {
-        return (response, None);
+        return Err(response);
     }
     if let (Some(guard), Some(pid)) = (&guard, pid) {
         guard.set_pid(pid);
@@ -192,18 +191,18 @@ fn launch(name: Option<&str>) -> Outcome {
                 " Its window is behind the user's, who keeps the focus; work in it with \
                  window=<title>, element ids and Screenshot window."
             });
-            (
+            Ok((
                 format!("{} launched.{background}", title_case(&matched_name)),
                 Some(handle),
-            )
+            ))
         }
-        None => (
+        None => Ok((
             format!(
                 "Launching {} sent, but window not detected yet.",
                 title_case(&matched_name)
             ),
             None,
-        ),
+        )),
     }
 }
 
@@ -211,38 +210,43 @@ fn resize(name: Option<&str>, loc: Option<(i32, i32)>, size: Option<(i32, i32)>)
     let target = match name {
         Some(name) => match window::find_by_name(name) {
             Ok(Some(w)) => w,
-            Ok(None) => return (format!("Application {} not found.", title_case(name)), None),
-            Err(error) => return (error, None),
+            Ok(None) => return Err(format!("Application {} not found.", title_case(name))),
+            Err(error) => return Err(error),
         },
         None => match window::foreground_window() {
             Some(w) => w,
-            None => return ("No active window found".to_string(), None),
+            None => return Err("No active window found".to_string()),
         },
     };
-    let handle = Some(target.handle);
 
-    if window::is_minimized(target.handle) {
-        return (format!("{} is minimized", target.title), handle);
-    }
-    if window::is_maximized(target.handle) {
-        return (format!("{} is maximized", target.title), handle);
+    for (refused, state) in [
+        (window::is_minimized(target.handle), "minimized"),
+        (window::is_maximized(target.handle), "maximized"),
+    ] {
+        if refused {
+            return Err(format!(
+                "{} is {state}, so it was not resized.",
+                target.title
+            ));
+        }
     }
 
-    let message = match window::resize_window(target.handle, loc, size) {
-        Ok((x, y, w, h)) => format!("{} resized to {w}x{h} at {x},{y}.", target.title),
-        Err(e) => format!("Failed to resize {}: {e}", target.title),
-    };
-    (message, handle)
+    let (x, y, w, h) = window::resize_window(target.handle, loc, size)
+        .map_err(|error| format!("Failed to resize {}: {error}", target.title))?;
+    Ok((
+        format!("{} resized to {w}x{h} at {x},{y}.", target.title),
+        Some(target.handle),
+    ))
 }
 
 fn switch(name: Option<&str>) -> Outcome {
     let Some(name) = name else {
-        return (r#"name is required for mode="switch""#.to_string(), None);
+        return Err(r#"name is required for mode="switch""#.to_string());
     };
     let target = match window::find_by_name(name) {
         Ok(Some(target)) => target,
-        Ok(None) => return (format!("Application {} not found.", title_case(name)), None),
-        Err(error) => return (error, None),
+        Ok(None) => return Err(format!("Application {} not found.", title_case(name))),
+        Err(error) => return Err(error),
     };
 
     let was_minimized = window::is_minimized(target.handle);
@@ -252,10 +256,10 @@ fn switch(name: Option<&str>) -> Outcome {
         crate::window::root_window(window.handle) != crate::window::root_window(target.handle)
     }) {
         if std::time::Instant::now() >= deadline {
-            return (
-                format!("Could not bring {} to the foreground.", target.title),
-                None,
-            );
+            return Err(format!(
+                "Could not bring {} to the foreground.",
+                target.title
+            ));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -267,7 +271,7 @@ fn switch(name: Option<&str>) -> Outcome {
     } else {
         format!("Switched to {} window.", title_case(&target.title))
     };
-    (message, Some(target.handle))
+    Ok((message, Some(target.handle)))
 }
 
 fn launch_executable(

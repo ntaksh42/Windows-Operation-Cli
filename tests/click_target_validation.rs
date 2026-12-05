@@ -60,9 +60,7 @@ fn button_of(nodes: &[ElementNode]) -> ElementNode {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_click_on_an_unchanged_window_reaches_the_control() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Click Baseline") else {
-        return;
-    };
+    let app = TestApp::launch("Click Baseline");
     let button = button_of(&snapshot_app(&app));
 
     app.drain_events();
@@ -85,9 +83,7 @@ fn a_click_on_an_unchanged_window_reaches_the_control() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_minimized_owner_is_rejected_rather_than_clicked_offscreen() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Click Minimized") else {
-        return;
-    };
+    let app = TestApp::launch("Click Minimized");
     let button = button_of(&snapshot_app(&app));
 
     app.minimize();
@@ -117,9 +113,7 @@ fn a_minimized_owner_is_rejected_rather_than_clicked_offscreen() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_moved_owner_is_rejected_rather_than_clicked_at_stale_coordinates() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Click Moved") else {
-        return;
-    };
+    let app = TestApp::launch("Click Moved");
     let button = button_of(&snapshot_app(&app));
     let before = app.window_rect();
 
@@ -152,9 +146,7 @@ fn a_moved_owner_is_rejected_rather_than_clicked_at_stale_coordinates() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn the_identity_probe_does_not_reject_an_element_that_stayed_put() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Click Identity") else {
-        return;
-    };
+    let app = TestApp::launch("Click Identity");
     let nodes = snapshot_app(&app);
     let button = button_of(&nodes);
 
@@ -179,9 +171,7 @@ fn the_identity_probe_does_not_reject_an_element_that_stayed_put() {
 #[ignore = "requires an interactive Windows desktop session; run with --ignored"]
 fn a_coordinate_click_is_still_delivered_verbatim() {
     let _desktop = desktop_lock();
-    let Some(app) = TestApp::launch("Click Coordinates") else {
-        return;
-    };
+    let app = TestApp::launch("Click Coordinates");
     app.wait_until_on_top(Duration::from_secs(3))
         .expect("the test window never reached the foreground");
     let (x, y) = app.center_of(harness::layout::BUTTON);
